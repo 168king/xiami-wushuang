@@ -1,0 +1,6 @@
+VFX assets (all CC0 1.0 Universal, public domain):
+- Kenney Particle Pack 1.1 by Kenney (kenney.nl), via github.com/Calinou/kenney-particle-pack
+  Files: twirl_01, twirl_02, star_01, star_05, spark_01, magic_03, light_01, flare_01, flame_01, fire_01, circle_01, smoke_01
+- Free VFX asset pack (SpriteMancer, OpenGameArt, CC0), sheets via github.com/BrenoBertucci/Terrarium assets/vfx
+  Files: bighit, smallhit, explosion, charged
+CC0 requires no attribution; recorded here for provenance.
