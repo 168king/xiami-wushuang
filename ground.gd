@@ -62,6 +62,16 @@ func setup(p_kind: String, p_size: Vector2, seed_value: int) -> void:
 	queue_redraw()
 
 
+func _draw_balustrade(x0: float, x1: float, y: float) -> void:
+	draw_line(Vector2(x0, y), Vector2(x1, y), Color(0.60, 0.60, 0.54, 0.95), 5.0)
+	draw_line(Vector2(x0, y + 14.0), Vector2(x1, y + 14.0), Color(0.50, 0.50, 0.44, 0.80), 3.0)
+	var px := x0 + 10.0
+	while px < x1 - 6.0:
+		draw_rect(Rect2(px - 3.0, y - 6.0, 6.0, 26.0), Color(0.58, 0.58, 0.52, 0.95))
+		draw_circle(Vector2(px, y - 8.0), 4.0, Color(0.66, 0.66, 0.58, 0.95))
+		px += 46.0
+
+
 func _draw() -> void:
 	if _tex != null:
 		if _tile:
@@ -72,34 +82,59 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, world_size), Color(0.23, 0.26, 0.32))
 	if map_kind == "stone":
 		var center := world_size * 0.5
-		# 中央廣場平台（天下無雙風：高台石板＋金像基座圈）
-		var plat := Rect2(center - Vector2(330, 250), Vector2(660, 500))
-		draw_rect(plat.grow(14.0), Color(0.45, 0.38, 0.28, 0.55))
-		draw_rect(plat, Color(1.0, 0.98, 0.92, 0.20))
-		draw_rect(plat, Color(0.62, 0.52, 0.36, 0.80), false, 4.0)
-		draw_rect(plat.grow(-16.0), Color(0.62, 0.52, 0.36, 0.45), false, 2.0)
-		# 廣場中央紋章圈
-		var base_c := center + Vector2(0, -60)
-		var circ: PackedVector2Array = []
-		for i in 32:
-			var ang := TAU * float(i) / 32.0
-			circ.append(base_c + Vector2(cos(ang) * 110.0, sin(ang) * 66.0))
-		draw_colored_polygon(circ, Color(0.50, 0.42, 0.30, 0.20))
-		var circ_line: PackedVector2Array = circ.duplicate()
-		circ_line.append(circ[0])
-		draw_polyline(circ_line, Color(0.72, 0.60, 0.38, 0.50), 3.0)
-		# 南側蓮池（石岸＋碧水＋蓮葉）
-		var pond_y := world_size.y - 110.0
-		draw_rect(Rect2(0, pond_y - 14.0, world_size.x, 14.0), Color(0.52, 0.47, 0.38, 0.95))
-		draw_rect(Rect2(0, pond_y, world_size.x, 110.0), Color(0.16, 0.52, 0.48, 1.0))
-		draw_rect(Rect2(0, pond_y, world_size.x, 26.0), Color(0.24, 0.62, 0.56, 0.80))
-		var prng := RandomNumberGenerator.new()
-		prng.seed = 42
-		for i in 26:
-			var lp := Vector2(prng.randf_range(30, world_size.x - 30), pond_y + prng.randf_range(14, 92))
-			draw_circle(lp, prng.randf_range(5.0, 10.0), Color(0.24, 0.55, 0.30, 0.90))
-			if i % 5 == 0:
-				draw_circle(lp + Vector2(4, -3), 3.0, Color(0.95, 0.75, 0.80, 0.95))
+		var W := world_size.x
+		# 大殿高台（上層平台）
+		draw_rect(Rect2(0, 280, W, 180), Color(1.0, 0.99, 0.94, 0.16))
+		draw_rect(Rect2(0, 280, W, 180), Color(0.55, 0.50, 0.40, 0.55), false, 3.0)
+		# 高台石牆帶
+		draw_rect(Rect2(0, 460, W, 100), Color(0.40, 0.42, 0.36, 0.62))
+		for wy in range(472, 556, 16):
+			draw_line(Vector2(0, wy), Vector2(W, wy), Color(0.30, 0.32, 0.27, 0.60), 2.0)
+		for wx in range(30, int(W), 62):
+			draw_line(Vector2(wx, 460), Vector2(wx, 560), Color(0.30, 0.32, 0.27, 0.35), 2.0)
+		# 三道石階（中央＋左右）
+		for sx in [center.x - 80.0, 180.0, W - 340.0]:
+			draw_rect(Rect2(sx, 460, 160, 100), Color(0.62, 0.62, 0.55, 0.95))
+			for sy in range(472, 556, 14):
+				draw_line(Vector2(sx, sy), Vector2(sx + 160, sy), Color(0.40, 0.41, 0.36, 0.80), 2.0)
+			draw_rect(Rect2(sx, 460, 160, 100), Color(0.45, 0.46, 0.40, 0.90), false, 3.0)
+		# 石欄杆（高台前緣＋廣場南緣，中央留入口）
+		_draw_balustrade(0.0, W, 452.0)
+		_draw_balustrade(0.0, center.x - 110.0, 1252.0)
+		_draw_balustrade(center.x + 110.0, W, 1252.0)
+		# 太極廣場紋章（中央）
+		var tc := Vector2(center.x, 880.0)
+		var rx := 150.0
+		var ry := 92.0
+		var ring: PackedVector2Array = []
+		for i in 40:
+			var ang := TAU * float(i) / 40.0
+			ring.append(tc + Vector2(cos(ang) * rx, sin(ang) * ry))
+		draw_colored_polygon(ring, Color(0.92, 0.93, 0.88, 0.95))
+		var black_col := Color(0.10, 0.11, 0.12, 0.97)
+		var white_col := Color(0.92, 0.93, 0.88, 0.95)
+		var top_fan: PackedVector2Array = [tc]
+		for i in 21:
+			var ang2 := PI * float(i) / 20.0
+			top_fan.append(tc + Vector2(-cos(ang2) * rx, -sin(ang2) * ry))
+		draw_colored_polygon(top_fan, black_col)
+		var rc := tc + Vector2(rx * 0.5, 0)
+		var right_fan: PackedVector2Array = [rc]
+		for i in 21:
+			var ang3 := PI * float(i) / 20.0
+			right_fan.append(rc + Vector2(cos(ang3) * rx * 0.5, sin(ang3) * ry * 0.5))
+		draw_colored_polygon(right_fan, black_col)
+		var lc := tc + Vector2(-rx * 0.5, 0)
+		var left_fan: PackedVector2Array = [lc]
+		for i in 21:
+			var ang4 := PI * float(i) / 20.0
+			left_fan.append(lc + Vector2(-cos(ang4) * rx * 0.5, -sin(ang4) * ry * 0.5))
+		draw_colored_polygon(left_fan, white_col)
+		draw_circle(tc + Vector2(rx * 0.5, 0), 13.0, Color(0.92, 0.93, 0.88, 1.0))
+		draw_circle(tc + Vector2(-rx * 0.5, 0), 13.0, Color(0.10, 0.11, 0.12, 1.0))
+		var ring_line: PackedVector2Array = ring.duplicate()
+		ring_line.append(ring[0])
+		draw_polyline(ring_line, Color(0.55, 0.52, 0.42, 0.90), 4.0)
 	else:
 		for i in range(_path_points.size() - 1):
 			draw_line(_path_points[i], _path_points[i + 1], Color(0.42, 0.36, 0.26, 0.30), 46.0)

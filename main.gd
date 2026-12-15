@@ -667,27 +667,43 @@ func _add_decoration(tex: Texture2D, pos: Vector2, scale_factor: float, collide_
 
 
 func _build_city(size: Vector2) -> void:
-	var house_tex := Sprites.house_texture(Color(0.42, 0.30, 0.22))
-	var house_tex2 := Sprites.house_texture(Color(0.30, 0.34, 0.42))
-	_add_decoration(house_tex, Vector2(330, 380), 0.55, Vector2(110, 40))
-	_add_decoration(house_tex2, Vector2(1070, 380), 0.55, Vector2(110, 40))
-	_add_decoration(house_tex2, Vector2(330, 1020), 0.55, Vector2(110, 40))
-	_add_decoration(house_tex, Vector2(1070, 1020), 0.55, Vector2(110, 40))
-	_add_decoration(Sprites.stall_texture(), Vector2(400, 630), 0.42, Vector2(60, 24))
-	_add_decoration(Sprites.stall_texture(), Vector2(1000, 630), 0.42, Vector2(60, 24))
-	var lantern := Sprites.detail_texture("lantern")
-	for pos in [Vector2(400, 470), Vector2(1000, 470), Vector2(400, 930), Vector2(1000, 930), Vector2(620, 400), Vector2(780, 400)]:
-		_add_decoration(lantern, pos, 0.30)
-	_add_decoration(Sprites.carriage_texture(), Vector2(660, 1140), 0.50, Vector2(80, 30))
-	# 蓮池石岸碰撞（南側水域不可進入）
-	_add_static_rect(Vector2(size.x * 0.5, size.y - 55.0), Vector2(size.x, 110.0))
-	# NPC（帝釋天城固定配置）：圍繞中央廣場整齊擺放，馬伕在馬車旁不被遮擋
-	_add_npc("coachman", Vector2(480, 1120))
-	_add_npc("blacksmith", Vector2(400, 730))
-	_add_npc("apothecary", Vector2(1000, 730))
-	_add_npc("master", Vector2(700, 430))
-	_add_npc("guide", Vector2(790, 840))
-	player.global_position = Vector2(700, 840)
+	# 1:1 複刻參考圖：大殿高台＋三道石階＋太極演武廣場（舊建築/攤位全移除）
+	var cx := size.x * 0.5
+	# 大殿與左右配殿
+	_add_decoration(Sprites.hall_texture(), Vector2(cx, 300), 1.05, Vector2(460, 60))
+	_add_decoration(Sprites.pavilion_texture(), Vector2(200, 270), 0.72, Vector2(200, 44))
+	_add_decoration(Sprites.pavilion_texture(), Vector2(size.x - 200, 270), 0.72, Vector2(200, 44))
+	# 松樹（大殿兩側）
+	_add_decoration(Sprites.pine_texture(), Vector2(400, 330), 0.62, Vector2(36, 20))
+	_add_decoration(Sprites.pine_texture(), Vector2(size.x - 400, 330), 0.62, Vector2(36, 20))
+	# 高台石牆碰撞（石階處留通道：中央 620-780、左 180-340、右 1060-1220）
+	_add_static_rect(Vector2(90, 510), Vector2(180, 100))
+	_add_static_rect(Vector2(480, 510), Vector2(280, 100))
+	_add_static_rect(Vector2(920, 510), Vector2(280, 100))
+	_add_static_rect(Vector2(1310, 510), Vector2(180, 100))
+	# 青銅香爐（石階兩側）
+	_add_decoration(Sprites.burner_texture(), Vector2(500, 610), 0.55, Vector2(56, 22))
+	_add_decoration(Sprites.burner_texture(), Vector2(900, 610), 0.55, Vector2(56, 22))
+	# 演武場：箭靶、兵器架、木人樁
+	for tx in [380.0, 490.0, 910.0, 1020.0]:
+		_add_decoration(Sprites.target_texture(), Vector2(tx, 680), 0.52, Vector2(44, 18))
+	_add_decoration(Sprites.rack_texture(), Vector2(210, 680), 0.52, Vector2(120, 20))
+	_add_decoration(Sprites.dummy_texture(), Vector2(150, 960), 0.55, Vector2(36, 18))
+	_add_decoration(Sprites.dummy_texture(), Vector2(1250, 960), 0.55, Vector2(36, 18))
+	_add_decoration(Sprites.dummy_texture(), Vector2(150, 1130), 0.55, Vector2(36, 18))
+	_add_decoration(Sprites.dummy_texture(), Vector2(1250, 1130), 0.55, Vector2(36, 18))
+	# 南側欄杆碰撞（中央入口留空）
+	_add_static_rect(Vector2(295, 1260), Vector2(590, 20))
+	_add_static_rect(Vector2(1105, 1260), Vector2(590, 20))
+	# 馬車（西南入口旁）
+	_add_decoration(Sprites.carriage_texture(), Vector2(520, 1190), 0.50, Vector2(80, 30))
+	# NPC 整齊排列：師傅在大殿前高台、鐵匠在兵器架旁、藥師在箭靶旁、小師妹在太極旁、馬伕在馬車旁
+	_add_npc("master", Vector2(cx, 380))
+	_add_npc("blacksmith", Vector2(300, 790))
+	_add_npc("apothecary", Vector2(1100, 790))
+	_add_npc("guide", Vector2(810, 990))
+	_add_npc("coachman", Vector2(370, 1170))
+	player.global_position = Vector2(cx, 1060)
 	camera.global_position = player.global_position
 	camera.reset_smoothing()
 
@@ -1042,7 +1058,7 @@ func _nav_input() -> Vector2:
 			return Vector2.ZERO
 		return d.normalized()
 	if current_map == "city":
-		var coach := Vector2(480, 1120)
+		var coach := Vector2(370, 1170)
 		var dc: Vector2 = coach - player.global_position
 		if dc.length() < 55.0:
 			_teleport_to(_nav_target_map)
@@ -5522,7 +5538,7 @@ func _run_autotest() -> void:
 	profile["quest"] = {"map": "gudao", "kills": 0, "target": 10}
 	_quest_nav_start()
 	_check(_nav_active and _nav_target_map == "gudao", "quest nav starts")
-	player.global_position = Vector2(480, 1120)
+	player.global_position = Vector2(370, 1170)
 	_nav_input()
 	await get_tree().create_timer(0.6).timeout
 	_check(current_map == "gudao", "quest nav teleports via coachman")
@@ -5589,14 +5605,28 @@ func _run_autotest() -> void:
 	for n in npcs:
 		if String(n["data"]["id"]) == "coachman":
 			coach_pos = (n["node"] as Node2D).global_position
-	_check(coach_pos.distance_to(Vector2(660, 1140)) >= 150.0, "v20 coachman clear of carriage")
-	_check(coach_pos.distance_to(Vector2(700, 660)) >= 300.0, "v21 coachman clear of statue")
-	await _shot("v21_city.png")
-	player.global_position = Vector2(700, 1180)
+	_check(coach_pos.distance_to(Vector2(520, 1190)) >= 130.0, "v22 coachman clear of carriage")
+	# v22 高台石牆碰撞體存在（牆段4＋南欄杆2＋建築裝飾）
+	var static_count := 0
+	for ch in world.get_children():
+		if ch is StaticBody2D:
+			static_count += 1
+	_check(static_count >= 10, "v22 city static colliders >= 10 (got %d)" % static_count)
+	player.global_position = Vector2(700, 400)
+	camera.global_position = player.global_position
+	camera.reset_smoothing()
+	await get_tree().create_timer(0.2).timeout
+	await _shot("v22_city_hall.png")
+	player.global_position = Vector2(700, 900)
 	camera.global_position = player.global_position
 	camera.reset_smoothing()
 	await get_tree().create_timer(0.3).timeout
-	await _shot("v21_city_pond.png")
+	await _shot("v22_city_plaza.png")
+	player.global_position = Vector2(700, 1150)
+	camera.global_position = player.global_position
+	camera.reset_smoothing()
+	await get_tree().create_timer(0.3).timeout
+	await _shot("v22_city_south.png")
 	await _shot("v20_city.png")
 	player.global_position = Vector2(700, 1050)
 	camera.global_position = player.global_position

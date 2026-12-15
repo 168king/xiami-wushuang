@@ -674,6 +674,34 @@ static func statue_texture() -> Texture2D:
 	return _art("deco_statue")
 
 
+static func hall_texture() -> Texture2D:
+	return _art("deco_hall")
+
+
+static func pavilion_texture() -> Texture2D:
+	return _art("deco_pavilion")
+
+
+static func burner_texture() -> Texture2D:
+	return _art("deco_burner")
+
+
+static func target_texture() -> Texture2D:
+	return _art("deco_target")
+
+
+static func dummy_texture() -> Texture2D:
+	return _art("deco_dummy")
+
+
+static func rack_texture() -> Texture2D:
+	return _art("deco_rack")
+
+
+static func pine_texture() -> Texture2D:
+	return _art("deco_pine")
+
+
 const HOUSE_MAP := [
 	"..........KKKK..........",
 	"........KKTTTTKK........",
