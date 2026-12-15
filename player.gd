@@ -42,6 +42,15 @@ var _dash_move: Dictionary = {} # 突進招式進行中
 
 var body: Sprite2D
 var _attack_rot := 0.0
+var _anim_kind := ""
+var _anim_t := 0.0
+var _anim_dur := 0.0
+
+
+func play_anim(kind: String) -> void:
+	_anim_kind = kind
+	_anim_dur = 0.26 if kind == "cast" else 0.24
+	_anim_t = _anim_dur
 var shadow: Polygon2D
 var _tex: Dictionary = {}
 var game: Node = null # main，透過 group 取得
@@ -147,6 +156,15 @@ func _physics_process(delta: float) -> void:
 		body.position.y = 0.0
 		body.rotation = _attack_rot
 		body.scale = Vector2(SPRITE_SCALE * (1.0 + 0.05 * _land_squash), SPRITE_SCALE * (1.0 - 0.075 * _land_squash))
+	# 攻擊/施法分鏡幀（前搖→出手），背面時保留背面圖靠旋轉演出
+	if _anim_t > 0.0:
+		_anim_t = maxf(0.0, _anim_t - delta)
+		if not back_set:
+			var elapsed := _anim_dur - _anim_t
+			if _anim_kind == "cast":
+				body.texture = _tex["cast1"] if elapsed < 0.13 else _tex["cast2"]
+			else:
+				body.texture = _tex["atk1"] if elapsed < 0.08 else _tex["atk2"]
 	_update_body_side()
 	body.modulate = Color(2.2, 0.7, 0.7) if _hurt_flash > 0.0 else Color.WHITE
 
@@ -159,6 +177,8 @@ func try_attack() -> bool:
 	# 揮擊動畫（身體旋轉偏移，疊加在走路前傾上）
 	var dir_sign := -1.0 if facing.x < 0.0 else 1.0
 	_attack_rot = (0.16 if _attack_stage < 3 else 0.24) * dir_sign
+	play_anim("atk")
+	_knock += facing * 70.0
 	# 命中幀（揮到一半）
 	var stage := _attack_stage
 	get_tree().create_timer(0.08).timeout.connect(func() -> void:

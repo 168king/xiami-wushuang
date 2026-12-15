@@ -192,6 +192,10 @@ static func player_textures(class_id: String) -> Dictionary:
 		"back": back,
 		"back_a": back_a,
 		"back_b": back_b,
+		"atk1": _art("class_" + class_id + "_atk1") if ResourceLoader.exists("res://assets/art/class_" + class_id + "_atk1.webp") else t,
+		"atk2": _art("class_" + class_id + "_atk2") if ResourceLoader.exists("res://assets/art/class_" + class_id + "_atk2.webp") else t,
+		"cast1": _art("class_" + class_id + "_cast1") if ResourceLoader.exists("res://assets/art/class_" + class_id + "_cast1.webp") else t,
+		"cast2": _art("class_" + class_id + "_cast2") if ResourceLoader.exists("res://assets/art/class_" + class_id + "_cast2.webp") else t,
 		"grip": Vector2(2, 2),
 	}
 
@@ -363,6 +367,13 @@ const ENEMY_ART := {
 
 static func enemy_texture(enemy_id: String) -> Texture2D:
 	return _art(String(ENEMY_ART.get(enemy_id, "huohu")))
+
+
+static func enemy_anim_texture(enemy_id: String, frame: String) -> Texture2D:
+	var path := "res://assets/art/mon_" + enemy_id + "_" + frame + ".webp"
+	if ResourceLoader.exists(path):
+		return _art("mon_" + enemy_id + "_" + frame)
+	return enemy_texture(enemy_id)
 
 
 # ---------------- 圖示與場景裝飾 ----------------

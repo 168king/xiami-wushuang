@@ -78,6 +78,7 @@ var boss_bar_wrap: Control
 var boss_bar_fg: ColorRect
 var boss_name_label: Label
 var banner_label: Label
+var _banner_wrap: PanelContainer
 var announce_label: Label
 var combo_label: Label
 var fps_label: Label
@@ -620,11 +621,12 @@ func _build_bounds(size: Vector2) -> void:
 	var body := StaticBody2D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
+	# v24：邊界內縮，角色圖半身不再溢出地圖邊緣與頂部 HUD 區（內緣：左/右 30、上 52、下 16）
 	var walls_data := [
-		[Vector2(size.x * 0.5, -20), Vector2(size.x + 80, 40)],
-		[Vector2(size.x * 0.5, size.y + 20), Vector2(size.x + 80, 40)],
-		[Vector2(-20, size.y * 0.5), Vector2(40, size.y + 80)],
-		[Vector2(size.x + 20, size.y * 0.5), Vector2(40, size.y + 80)],
+		[Vector2(size.x * 0.5, 32), Vector2(size.x + 80, 40)],
+		[Vector2(size.x * 0.5, size.y + 4), Vector2(size.x + 80, 40)],
+		[Vector2(10, size.y * 0.5), Vector2(40, size.y + 80)],
+		[Vector2(size.x - 10, size.y * 0.5), Vector2(40, size.y + 80)],
 	]
 	for wd in walls_data:
 		var cs := CollisionShape2D.new()
@@ -1116,6 +1118,7 @@ func _cast_move(move: Dictionary) -> bool:
 	var arrow := GameData.arrow_between(prev_move, move)
 	var new_bonus := minf(chain_bonus + float(arrow["bonus"]), 1.4)
 	if player.try_skill(move, new_bonus):
+		player.play_anim("cast")
 		chain_bonus = new_bonus
 		chain_timer = 2.5
 		prev_move = move
@@ -2380,6 +2383,9 @@ func _layout_hud_top() -> void:
 	power_label.size = Vector2(label_w, 18)
 	if status_card:
 		_anc(status_card, 0, 0, 0, 0, 4, 4, 74.0 + _hud_bar_w + 12.0, 92)
+	if _banner_wrap:
+		var bw := minf(210.0, vp.x * 0.5 - 10.0)
+		_anc(_banner_wrap, 0.5, 0, 0.5, 0, -bw, 196, bw, 262)
 
 
 func _build_ui() -> void:
@@ -2392,6 +2398,7 @@ func _build_ui() -> void:
 	joystick.set_anchors_preset(Control.PRESET_FULL_RECT)
 	joystick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joystick.exclusion_check = Callable(self, "_hud_button_at")
+	joystick.hint_font = font_body
 	ui_layer.add_child(joystick)
 
 	hud = Control.new()
@@ -2578,11 +2585,17 @@ func _build_ui() -> void:
 		div.position = Vector2(240.0 * float(si) / 10.0, 20)
 		boss_bar_wrap.add_child(div)
 
+	# v24：地名橫幅加深色底卡，文字不再被花地板/建築吃掉
+	_banner_wrap = PanelContainer.new()
+	_anc(_banner_wrap, 0.5, 0, 0.5, 0, -210, 196, 210, 262)
+	_banner_wrap.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.06, 0.10, 0.72), Color(0.84, 0.68, 0.35, 0.85), 12, 2))
+	_banner_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_wrap.modulate.a = 0.0
+	hud.add_child(_banner_wrap)
 	banner_label = _label("", 42, Color(1.0, 0.90, 0.55), true)
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_anc(banner_label, 0, 0, 1, 0, 8, 200, -8, 256)
-	banner_label.modulate.a = 0.0
-	hud.add_child(banner_label)
+	banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner_wrap.add_child(banner_label)
 
 	announce_label = _label("", 18, Color(1.0, 0.88, 0.45))
 	announce_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -3125,11 +3138,15 @@ func _show_boss_bar(on: bool) -> void:
 
 func _show_banner(text: String) -> void:
 	banner_label.text = text
-	banner_label.modulate.a = 0.0
+	_banner_wrap.modulate.a = 0.0
+	if _banner_tw and _banner_tw.is_valid():
+		_banner_tw.kill()
 	var tw := create_tween()
-	tw.tween_property(banner_label, "modulate:a", 1.0, 0.3)
+	_banner_tw = tw
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS) # 面板暫停遊戲時橫幅仍要能淡入（v24 檢查抓到 a=0.01）
+	tw.tween_property(_banner_wrap, "modulate:a", 1.0, 0.3)
 	tw.tween_interval(1.6)
-	tw.tween_property(banner_label, "modulate:a", 0.0, 0.6)
+	tw.tween_property(_banner_wrap, "modulate:a", 0.0, 0.6)
 
 
 func _announce(text: String) -> void:
@@ -5678,6 +5695,58 @@ func _run_autotest() -> void:
 	await _shot("v23_equip_top.png")
 	_close_panel()
 	_check(get_viewport().gui_get_focus_owner() == null, "v23 focus released after close")
+	# v24 動作分鏡檢查
+	get_tree().paused = false
+	player.facing = Vector2.RIGHT
+	player.play_anim("atk")
+	player._anim_t = player._anim_dur - 0.02
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_check(player._anim_t > 0.0 and player.body.texture == player._tex["atk1"], "v24 player atk windup frame")
+	await get_tree().create_timer(0.10).timeout
+	_check(player.body.texture == player._tex["atk2"], "v24 player atk strike frame")
+	player.play_anim("cast")
+	await get_tree().create_timer(0.03).timeout
+	_check(player.body.texture == player._tex["cast1"], "v24 player cast charge frame")
+	load_map("gudao")
+	await get_tree().create_timer(0.3).timeout
+	var e24: Node = null
+	for en in enemies:
+		if not en.dead:
+			e24 = en
+			break
+	if e24:
+		e24._state = "windup"
+		e24._state_timer = 0.4
+		e24._telegraph_dir = Vector2.RIGHT
+		await get_tree().create_timer(0.1).timeout
+		_check(e24.body.texture == Sprites.enemy_anim_texture(e24.enemy_id, "atk1"), "v24 enemy windup frame")
+		e24._execute_strike()
+		await get_tree().create_timer(0.05).timeout
+		_check(e24.body.texture == Sprites.enemy_anim_texture(e24.enemy_id, "atk2"), "v24 enemy strike frame")
+		await _shot("v24_combat.png")
+	load_map("city")
+	await get_tree().create_timer(0.3).timeout
+	# v24 試玩殘留問題修復檢查：邊界內縮/搖桿閒置提示/地面環層級/橫幅底卡
+	_check(joystick.hint_font != null and joystick._in_zone(joystick.hint_home()), "v24 joystick idle hint in zone")
+	fx.ground_ring(player.global_position, Color(0.75, 0.45, 1.0), 120.0)
+	_check(fx._rings.size() > 0 and fx._rings[0].z_index == -1, "v24 ground ring below characters")
+	_show_banner("帝釋天城")
+	await get_tree().create_timer(0.9).timeout
+	var bwr := _banner_wrap.get_global_rect()
+	_check(_banner_wrap.modulate.a > 0.5 and bwr.position.x >= -1.0 and bwr.end.x <= get_viewport_rect().size.x + 1.0, "v24 banner card visible and fits (a=%.2f rect=%s vp=%s)" % [_banner_wrap.modulate.a, str(bwr), str(get_viewport_rect().size)])
+	await _shot("v24_banner_joystick.png")
+	player.global_position = Vector2(60, 700)
+	_input_override_active = true
+	_input_override = Vector2.LEFT
+	await get_tree().create_timer(0.6).timeout
+	_input_override = Vector2.ZERO
+	_input_override_active = false
+	_check(player.global_position.x >= 40.0, "v24 player stops at inset boundary (x=%.1f)" % player.global_position.x)
+	camera.global_position = player.global_position
+	camera.reset_smoothing()
+	await get_tree().create_timer(0.3).timeout
+	await _shot("v24_edge.png")
 	player.global_position = Vector2(700, 400)
 	camera.global_position = player.global_position
 	camera.reset_smoothing()

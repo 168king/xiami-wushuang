@@ -229,6 +229,14 @@ func _physics_process(delta: float) -> void:
 			_pulse_telegraph()
 			if _state_timer <= 0.0:
 				_execute_strike()
+		"cast_windup":
+			_move_vel = _move_vel.move_toward(Vector2.ZERO, FRICTION * delta)
+			_state_timer -= delta
+			if _state_timer <= 0.0:
+				shoot.emit(self, _telegraph_dir)
+				_state = "recover"
+				_state_timer = 0.30
+				_strike_scale = Vector2(1.10, 0.90)
 		"recover":
 			_move_vel = _move_vel.move_toward(Vector2.ZERO, FRICTION * delta)
 			_state_timer -= delta
@@ -261,6 +269,16 @@ func _physics_process(delta: float) -> void:
 		body.position.y = 0.0
 		body.rotation = 0.0
 		body.scale = Vector2(_base_scale.x * hsx, _base_scale.y * hsy) * _strike_scale
+	# 攻擊分鏡幀：前搖 atk1、出手 atk2（recover 前段），並面向攻擊方向
+	if _state == "windup" or _state == "boss_windup" or _state == "cast_windup":
+		body.texture = Sprites.enemy_anim_texture(enemy_id, "atk1")
+		body.flip_h = _telegraph_dir.x < 0.0
+		body.rotation = -0.06 * (1.0 if _telegraph_dir.x >= 0.0 else -1.0)
+	elif _state == "recover" and _state_timer > (0.14 if bool(data.get("ranged", false)) else 0.38):
+		body.texture = Sprites.enemy_anim_texture(enemy_id, "atk2")
+		body.flip_h = _telegraph_dir.x < 0.0
+	else:
+		body.texture = Sprites.enemy_texture(enemy_id) if enemy_id != "kuangzhu" else Sprites.kuangzhu_texture()
 
 
 func _apply_velocity(delta: float) -> void:
@@ -314,7 +332,9 @@ func _start_attack(dir: Vector2, dist: float) -> void:
 		_show_telegraph()
 	elif bool(data.get("ranged", false)):
 		_attack_cd = 1.6
-		shoot.emit(self, dir)
+		_telegraph_dir = dir
+		_state = "cast_windup"
+		_state_timer = 0.35
 	else:
 		_state = "windup"
 		_state_timer = 0.45
@@ -357,8 +377,9 @@ func _execute_strike() -> void:
 	_state = "recover"
 	_state_timer = 0.55
 	_attack_cd = 1.15 if not is_boss else 1.5
-	# 揮擊動畫（偏移量疊加，不與走路擠壓互搶）
+	# 揮擊動畫（偏移量疊加，不與走路擠壓互搶）＋向前突進
 	_strike_scale = Vector2(1.12, 0.88)
+	_knock += _telegraph_dir * (140.0 if is_boss else 260.0)
 	strike.emit(self)
 
 

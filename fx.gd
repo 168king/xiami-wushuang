@@ -398,7 +398,7 @@ func ground_ring(pos: Vector2, color: Color, radius: float = 110.0) -> void:
 				pts.append(Vector2(cos(a), sin(a)))
 			ring.points = pts
 			ring.width = 7.0
-			ring.z_index = 3
+			ring.z_index = -1 # v24：地面環壓在角色腳下，不再浮在怪物腳邊
 			ring.visible = false
 			add_child(ring)
 			_rings.append(ring)
