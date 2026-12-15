@@ -2372,7 +2372,8 @@ func _build_ui() -> void:
 	quest_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(quest_card)
 	quest_title_label = _label("", 15, Color(1.0, 0.92, 0.65))
-	_anc(quest_title_label, 1, 0, 1, 0, -208, 52, -18, 74)
+	_anc(quest_title_label, 1, 0, 1, 0, -208, 52, -84, 74)
+	quest_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	quest_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(quest_title_label)
 	quest_prog_label = _label("", 15)
@@ -2490,13 +2491,9 @@ func _build_ui() -> void:
 	atk_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	atk_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	atk_btn.add_child(atk_sub_label)
+	# （舊版重複的副標標籤已移除，副標只用 atk_sub_label，依職業更新）
 	atk_btn.button_down.connect(_manual_attack)
 	hud.add_child(atk_btn)
-	var atk_sub := _label("斬擊", 13, Color(1.0, 0.95, 0.85))
-	_anc(atk_sub, 1, 1, 1, 1, -138, -66, -14, -48)
-	atk_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	atk_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(atk_sub)
 	var grid_x := VIEW_W - 206
 	for i in 6:
 		var col := i % 3
@@ -2624,6 +2621,19 @@ func _build_ui() -> void:
 	hud.visible = false
 
 
+func _panel_content_w() -> float:
+	return minf(492.0, get_viewport_rect().size.x - 16.0) - 28.0
+
+
+func _layout_panel() -> void:
+	if panel_box == null:
+		return
+	var vp := get_viewport_rect().size
+	var half_w := minf(246.0, vp.x * 0.5 - 8.0)
+	var half_h := minf(310.0, vp.y * 0.5 - 90.0)
+	_anc(panel_box, 0.5, 0.5, 0.5, 0.5, -half_w, -half_h - 30.0, half_w, half_h - 30.0)
+
+
 func _build_panel_shell() -> void:
 	panel_dim = ColorRect.new()
 	panel_dim.color = Color(0, 0, 0, 0.45)
@@ -2632,7 +2642,8 @@ func _build_panel_shell() -> void:
 	ui_layer.add_child(panel_dim)
 
 	panel_box = PanelContainer.new()
-	_anc(panel_box, 0.5, 0.5, 0.5, 0.5, -246, -310, 246, 310)
+	_layout_panel()
+	get_tree().root.size_changed.connect(_layout_panel)
 	panel_box.add_theme_stylebox_override("panel", _sb(Color(0.10, 0.11, 0.15, 0.97), Color(0.78, 0.64, 0.32), 6, 2))
 	panel_box.visible = false
 	ui_layer.add_child(panel_box)
@@ -2695,7 +2706,7 @@ func _build_title_screen() -> void:
 	for class_id in GameData.CLASS_ORDER:
 		var cls: Dictionary = GameData.CLASSES[class_id]
 		var b := _button("", 16)
-		b.custom_minimum_size = Vector2(236, 168)
+		b.custom_minimum_size = Vector2(minf(236.0, (get_viewport_rect().size.x - 58.0) * 0.5), 168)
 		var inner := VBoxContainer.new()
 		inner.set_anchors_preset(Control.PRESET_FULL_RECT)
 		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3198,27 +3209,32 @@ func _panel_bag() -> void:
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	panel_content.add_child(grid)
+	var cell_w := clampf((_panel_content_w() - 24.0) / 5.0, 54.0, 86.0)
 	for i in int(profile.get("bag_cap", 30)):
 		var cell := _button("", 12)
-		cell.custom_minimum_size = Vector2(86, 86)
+		cell.custom_minimum_size = Vector2(cell_w, cell_w)
+		cell.clip_contents = true
 		if i < profile["inventory"].size():
 			var entry: Dictionary = profile["inventory"][i]
 			var tr := TextureRect.new()
 			tr.texture = _entry_icon(entry)
 			tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			tr.position = Vector2(22, 6)
-			tr.size = Vector2(42, 42)
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.position = Vector2((cell_w - 40.0) * 0.5, 5)
+			tr.size = Vector2(40, 40)
 			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			cell.add_child(tr)
 			var nl := _label(_entry_name(entry), 12)
-			nl.position = Vector2(2, 50)
-			nl.size = Vector2(82, 18)
+			nl.position = Vector2(2, cell_w - 20.0)
+			nl.size = Vector2(cell_w - 4.0, 18)
+			nl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			cell.add_child(nl)
 			if String(entry["kind"]) in ["item", "xuepo"] and int(entry["count"]) > 1:
 				var cl := _label("x%d" % int(entry["count"]), 13, Color(1.0, 0.9, 0.5))
-				cl.position = Vector2(58, 2)
+				cl.position = Vector2(cell_w - 30.0, 2)
 				cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				cell.add_child(cl)
 			if i == _inv_selected:
@@ -3400,6 +3416,7 @@ func _panel_equip() -> void:
 	var tr := TextureRect.new()
 	tr.texture = Sprites.player_textures(String(profile["class_id"]))["idle"]
 	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.custom_minimum_size = Vector2(0, 150)
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	center.add_child(tr)
@@ -3453,6 +3470,8 @@ func _equip_slot_button(slot: String) -> Button:
 	var tr := TextureRect.new()
 	tr.texture = Sprites.item_icon(String(GameData.EQUIP_SLOT_ICONS[slot]))
 	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.position = Vector2(34, 4)
 	tr.size = Vector2(40, 40)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3521,7 +3540,9 @@ func _panel_moves() -> void:
 			al.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			slot_row.add_child(al)
 		var cell := _button("", 12)
-		cell.custom_minimum_size = Vector2(72, 76)
+		var mw := clampf((_panel_content_w() - 110.0) / 5.0, 50.0, 72.0)
+		cell.custom_minimum_size = Vector2(mw, 76)
+		cell.clip_contents = true
 		if i >= unlocked:
 			cell.disabled = true
 			var ll := _label("Lv.%d" % (i), 12, Color(0.5, 0.5, 0.5))
@@ -3533,13 +3554,16 @@ func _panel_moves() -> void:
 			var tr := TextureRect.new()
 			tr.texture = Sprites.icon_texture(int(move["element"]))
 			tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			tr.position = Vector2(20, 6)
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.position = Vector2((mw - 32.0) * 0.5, 6)
 			tr.size = Vector2(32, 32)
 			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			cell.add_child(tr)
 			var nl := _label(String(move["name"]), 13)
 			nl.position = Vector2(0, 42)
-			nl.size = Vector2(72, 18)
+			nl.size = Vector2(mw, 18)
+			nl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			cell.add_child(nl)
@@ -3586,6 +3610,8 @@ func _panel_moves() -> void:
 		var tr := TextureRect.new()
 		tr.texture = Sprites.icon_texture(int(m["element"]))
 		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.custom_minimum_size = Vector2(30, 30)
 		row.add_child(tr)
 		var l := _label("%s %s・%s・%s（熟練 %d）" % [String(m["name"]), GameData.ELEMENT_NAMES[int(m["element"])], weight_name, tier_name, uses], 15)
@@ -5368,6 +5394,46 @@ func _run_autotest() -> void:
 		await get_tree().create_timer(0.6).timeout
 		_check(pressed and current_map == dest, "coachman teleport -> " + dest)
 		await _shot("teleport_" + dest + ".png")
+
+	# v19 窄螢幕介面檢查（POCO 20:9 類 432x960）：面板/背包圖示/任務卡不得溢出
+	get_window().size = Vector2i(432, 960)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var vp19 := get_viewport_rect().size
+	_open_panel("equip")
+	await get_tree().create_timer(0.4).timeout
+	var pr19 := panel_box.get_global_rect()
+	_check(pr19.position.x >= -1.0 and pr19.end.x <= vp19.x + 1.0, "v19 equip panel fits narrow viewport")
+	await _shot("v19_equip_narrow.png")
+	_close_panel()
+	_add_inventory({"kind": "item", "id": "potion_l", "count": 3})
+	_add_inventory({"kind": "equip", "equip": GameData.make_equipment("weapon", 3, rng)})
+	_open_panel("bag")
+	await get_tree().create_timer(0.4).timeout
+	var icons_fit19 := true
+	for grid_child in panel_content.get_children():
+		if grid_child is GridContainer:
+			for cell19 in grid_child.get_children():
+				for sub19 in cell19.get_children():
+					if sub19 is TextureRect:
+						var cr19: Rect2 = cell19.get_global_rect()
+						var ir19: Rect2 = sub19.get_global_rect()
+						if ir19.position.x < cr19.position.x - 1.0 or ir19.end.x > cr19.end.x + 1.0 or ir19.position.y < cr19.position.y - 1.0 or ir19.end.y > cr19.end.y + 1.0:
+							icons_fit19 = false
+	_check(icons_fit19, "v19 bag icons stay inside cells")
+	await _shot("v19_bag_narrow.png")
+	_close_panel()
+	_check(quest_title_label.get_global_rect().end.x <= vp19.x - 80.0, "v19 quest title clears go/info buttons")
+	var saved_class19 := String(profile["class_id"])
+	profile["class_id"] = "huandao"
+	_update_hud()
+	_check(atk_sub_label.text == "咒擊", "v19 attack subtitle matches class")
+	profile["class_id"] = saved_class19
+	_update_hud()
+	get_window().size = Vector2i(540, 960)
+	await get_tree().process_frame
+	await get_tree().process_frame
 
 	# 效能探測：最重場景（王陵魔窟 AUTO 戰鬥）平均幀率
 	load_map("luanzang")
