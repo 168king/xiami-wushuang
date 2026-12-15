@@ -670,6 +670,10 @@ static func carriage_texture() -> Texture2D:
 	return _art("deco_carriage")
 
 
+static func statue_texture() -> Texture2D:
+	return _art("deco_statue")
+
+
 const HOUSE_MAP := [
 	"..........KKKK..........",
 	"........KKTTTTKK........",

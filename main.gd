@@ -648,6 +648,18 @@ func _add_decoration(tex: Texture2D, pos: Vector2, scale_factor: float, collide_
 	s.scale = Vector2(scale_factor, scale_factor)
 	s.position = pos
 	s.offset = Vector2(0, -tex.get_height() * 0.5 + 2.0)
+	var dshadow := Polygon2D.new()
+	var rx := tex.get_width() * 0.42
+	var ry := tex.get_width() * 0.10
+	var pts := PackedVector2Array()
+	for i in 16:
+		var ang := TAU * float(i) / 16.0
+		pts.append(Vector2(cos(ang) * rx, sin(ang) * ry))
+	dshadow.polygon = pts
+	dshadow.color = Color(0, 0, 0, 0.22)
+	dshadow.position = Vector2(0, tex.get_height() * 0.5 - 4.0)
+	dshadow.z_index = -1
+	s.add_child(dshadow)
 	world.add_child(s)
 	if collide_size != Vector2.ZERO:
 		_add_static_rect(pos + Vector2(0, -collide_size.y * 0.3), collide_size)
@@ -664,16 +676,18 @@ func _build_city(size: Vector2) -> void:
 	_add_decoration(Sprites.stall_texture(), Vector2(400, 630), 0.42, Vector2(60, 24))
 	_add_decoration(Sprites.stall_texture(), Vector2(1000, 630), 0.42, Vector2(60, 24))
 	var lantern := Sprites.detail_texture("lantern")
-	for pos in [Vector2(560, 560), Vector2(840, 560), Vector2(560, 840), Vector2(840, 840), Vector2(620, 440), Vector2(780, 440)]:
+	for pos in [Vector2(400, 470), Vector2(1000, 470), Vector2(400, 930), Vector2(1000, 930), Vector2(620, 400), Vector2(780, 400)]:
 		_add_decoration(lantern, pos, 0.30)
-	_add_decoration(Sprites.carriage_texture(), Vector2(810, 1140), 0.50, Vector2(80, 30))
-	# NPC（帝釋天城固定配置）：廣場四周整齊擺放，馬伕在馬車旁不被遮擋
-	_add_npc("coachman", Vector2(615, 1125))
+	_add_decoration(Sprites.carriage_texture(), Vector2(660, 1140), 0.50, Vector2(80, 30))
+	# 蓮池石岸碰撞（南側水域不可進入）
+	_add_static_rect(Vector2(size.x * 0.5, size.y - 55.0), Vector2(size.x, 110.0))
+	# NPC（帝釋天城固定配置）：圍繞中央廣場整齊擺放，馬伕在馬車旁不被遮擋
+	_add_npc("coachman", Vector2(480, 1120))
 	_add_npc("blacksmith", Vector2(400, 730))
 	_add_npc("apothecary", Vector2(1000, 730))
-	_add_npc("master", Vector2(700, 520))
-	_add_npc("guide", Vector2(770, 800))
-	player.global_position = Vector2(700, 780)
+	_add_npc("master", Vector2(700, 430))
+	_add_npc("guide", Vector2(790, 840))
+	player.global_position = Vector2(700, 840)
 	camera.global_position = player.global_position
 	camera.reset_smoothing()
 
@@ -688,8 +702,8 @@ func _build_tower(size: Vector2) -> void:
 
 
 func _build_field(map_id: String, size: Vector2) -> void:
-	_add_npc("coachman", Vector2(size.x * 0.5, size.y - 90.0))
-	_add_decoration(Sprites.carriage_texture(), Vector2(size.x * 0.5 + 90.0, size.y - 70.0), 0.48, Vector2(80, 30))
+	_add_npc("coachman", Vector2(size.x * 0.5 - 140.0, size.y - 100.0))
+	_add_decoration(Sprites.carriage_texture(), Vector2(size.x * 0.5 + 130.0, size.y - 80.0), 0.48, Vector2(80, 30))
 	var grass := Sprites.detail_texture("grass")
 	var pebble := Sprites.detail_texture("pebble")
 	var bamboo := Sprites.detail_texture("bamboo")
@@ -732,7 +746,7 @@ func _add_npc(npc_id: String, pos: Vector2) -> void:
 	root.add_child(spr)
 	var label := Label.new()
 	var role_text: String = {"coachman": "馬伕・傳送", "blacksmith": "鐵匠・鍛造", "shop": "藥師・商店", "master": "師傅・招式", "guide": "引導"}.get(String(data["role"]), "")
-	label.text = String(data["name"]) + "\n" + role_text
+	label.text = String(data["name"])
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.position = Vector2(-50, -148)
 	label.size = Vector2(100, 38)
@@ -766,6 +780,21 @@ func _process(delta: float) -> void:
 	for n in npcs:
 		n["phase"] = float(n["phase"]) + delta * 2.0
 		(n["sprite"] as Sprite2D).position.y = sin(float(n["phase"])) * 0.8
+	# 敵人彼此分離，避免疊成一團遮住玩家
+	for i in enemies.size():
+		var ei: Enemy = enemies[i]
+		if ei.dead:
+			continue
+		for j in range(i + 1, enemies.size()):
+			var ej: Enemy = enemies[j]
+			if ej.dead:
+				continue
+			var diff: Vector2 = ej.global_position - ei.global_position
+			var d := diff.length()
+			if d > 0.01 and d < 34.0:
+				var push := diff.normalized() * (34.0 - d) * 2.2 * delta
+				ei.global_position -= push
+				ej.global_position += push
 	# 鎖定圈跟隨
 	if lock_target != _prev_lock:
 		if _prev_lock != null and is_instance_valid(_prev_lock):
@@ -1013,7 +1042,7 @@ func _nav_input() -> Vector2:
 			return Vector2.ZERO
 		return d.normalized()
 	if current_map == "city":
-		var coach := Vector2(700, 1090)
+		var coach := Vector2(480, 1120)
 		var dc: Vector2 = coach - player.global_position
 		if dc.length() < 55.0:
 			_teleport_to(_nav_target_map)
@@ -2682,7 +2711,7 @@ func _build_ui() -> void:
 
 
 func _panel_content_w() -> float:
-	return minf(492.0, get_viewport_rect().size.x - 16.0) - 28.0
+	return minf(492.0, get_viewport_rect().size.x - 16.0) - 36.0
 
 
 func _layout_panel() -> void:
@@ -2697,6 +2726,7 @@ func _layout_panel() -> void:
 func _build_panel_shell() -> void:
 	panel_dim = ColorRect.new()
 	panel_dim.color = Color(0, 0, 0, 0.45)
+	panel_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	panel_dim.visible = false
 	ui_layer.add_child(panel_dim)
@@ -2709,7 +2739,7 @@ func _build_panel_shell() -> void:
 	ui_layer.add_child(panel_box)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_right", 22)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_bottom", 12)
 	panel_box.add_child(margin)
@@ -3964,8 +3994,10 @@ func _panel_pets() -> void:
 		panel_content.add_child(_plabel("%s Lv.%d・%d階%s" % [String(pdef["name"]), plv, tier, "（出戰中）" if active else ""], 17, Color(1.0, 0.9, 0.55) if active else Color(0.9, 0.92, 1.0)))
 		var xp_text := "經驗 MAX" if plv >= 10 else "經驗 %d/%d" % [int(owned.get("xp", 0)), _pet_xp_need(plv)]
 		panel_content.add_child(_plabel("%s・%s" % [_pet_buff_text(pid), xp_text], 14, Color(0.85, 0.9, 1.0)))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
+		var row := GridContainer.new()
+		row.columns = 2
+		row.add_theme_constant_override("h_separation", 6)
+		row.add_theme_constant_override("v_separation", 6)
 		panel_content.add_child(row)
 		var act := _button("出戰中" if active else "出戰", 14)
 		act.custom_minimum_size = Vector2(0, 38)
@@ -5490,7 +5522,7 @@ func _run_autotest() -> void:
 	profile["quest"] = {"map": "gudao", "kills": 0, "target": 10}
 	_quest_nav_start()
 	_check(_nav_active and _nav_target_map == "gudao", "quest nav starts")
-	player.global_position = Vector2(700, 1090)
+	player.global_position = Vector2(480, 1120)
 	_nav_input()
 	await get_tree().create_timer(0.6).timeout
 	_check(current_map == "gudao", "quest nav teleports via coachman")
@@ -5557,7 +5589,14 @@ func _run_autotest() -> void:
 	for n in npcs:
 		if String(n["data"]["id"]) == "coachman":
 			coach_pos = (n["node"] as Node2D).global_position
-	_check(coach_pos.distance_to(Vector2(810, 1140)) >= 150.0, "v20 coachman clear of carriage")
+	_check(coach_pos.distance_to(Vector2(660, 1140)) >= 150.0, "v20 coachman clear of carriage")
+	_check(coach_pos.distance_to(Vector2(700, 660)) >= 300.0, "v21 coachman clear of statue")
+	await _shot("v21_city.png")
+	player.global_position = Vector2(700, 1180)
+	camera.global_position = player.global_position
+	camera.reset_smoothing()
+	await get_tree().create_timer(0.3).timeout
+	await _shot("v21_city_pond.png")
 	await _shot("v20_city.png")
 	player.global_position = Vector2(700, 1050)
 	camera.global_position = player.global_position

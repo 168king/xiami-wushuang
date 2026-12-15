@@ -135,6 +135,7 @@ func _ready() -> void:
 	add_child(hp_bar)
 
 	name_label = Label.new()
+	name_label.add_theme_font_override("font", preload("res://assets/fonts/LXGWWenKaiTC-Regular.ttf"))
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.position = Vector2(-40, -98)
 	name_label.size = Vector2(80, 18)
