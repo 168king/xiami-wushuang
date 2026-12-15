@@ -28,6 +28,7 @@ func setup(p_game: Node, p_pet_id: String) -> void:
 	_spr.modulate = Color(1.15, 1.15, 1.25, 0.95)
 	add_child(_spr)
 	_label = Label.new()
+	_label.add_theme_font_override("font", preload("res://assets/fonts/LXGWWenKaiTC-Regular.ttf"))
 	_label.text = String(GameData.PETS[pet_id]["name"])
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_label.position = Vector2(-40, -96)

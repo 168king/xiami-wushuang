@@ -19,7 +19,7 @@ func setup(p_kind: String, p_size: Vector2, seed_value: int) -> void:
 		"stone":
 			_tex = load("res://assets/art/ground_city.jpg")
 			_tile = true
-			_tex_modulate = Color.WHITE
+			_tex_modulate = Color(0.78, 0.80, 0.85)
 		"grass":
 			_tex = load("res://assets/art/ground-v3.jpg")
 			_tile = false

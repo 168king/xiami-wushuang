@@ -64,6 +64,10 @@ var _sfx_cache: Dictionary = {}
 # UI
 var ui_layer: CanvasLayer
 var hud: Control
+var ui_theme: Theme
+var panel_scroll: ScrollContainer
+var panel_footer: VBoxContainer
+var status_card: PanelContainer
 var hp_bar_fg: ColorRect
 var ult_bar_fg: ColorRect
 var xp_bar_fg: ColorRect
@@ -143,6 +147,10 @@ var _input_override_active := false
 func _ready() -> void:
 	rng.randomize()
 	font_body = load("res://assets/fonts/LXGWWenKaiTC-Regular.ttf")
+	# 全域 UI 主題：所有 Control（含動態建立的 Label/Button/TextEdit）預設中文字型，杜絕豆腐塊
+	ui_theme = Theme.new()
+	ui_theme.default_font = font_body
+	ui_theme.default_font_size = 16
 	var fv := FontVariation.new()
 	fv.base_font = font_body
 	fv.variation_embolden = 0.55
@@ -696,7 +704,7 @@ func _build_city(size: Vector2) -> void:
 	_add_static_rect(Vector2(295, 1260), Vector2(590, 20))
 	_add_static_rect(Vector2(1105, 1260), Vector2(590, 20))
 	# 馬車（西南入口旁）
-	_add_decoration(Sprites.carriage_texture(), Vector2(520, 1190), 0.50, Vector2(80, 30))
+	_add_decoration(Sprites.carriage_texture(), Vector2(520, 1190), 0.50, Vector2(64, 20))
 	# NPC 整齊排列：師傅在大殿前高台、鐵匠在兵器架旁、藥師在箭靶旁、小師妹在太極旁、馬伕在馬車旁
 	_add_npc("master", Vector2(cx, 380))
 	_add_npc("blacksmith", Vector2(300, 790))
@@ -1010,7 +1018,7 @@ func _spawn_enemy(enemy_id: String, size: Vector2) -> void:
 
 func _update_interact() -> void:
 	_near_npc = {}
-	var best := 100.0
+	var best := 125.0
 	for n in npcs:
 		var d := player.global_position.distance_to((n["node"] as Node2D).global_position)
 		if d < best:
@@ -1138,10 +1146,12 @@ func _try_cast_ult() -> bool:
 
 
 func _cast_slot(idx: int) -> void:
-	if auto_on:
-		_set_auto(false)
+	# 先驗證可施放才接管 AUTO：誤點未解鎖/冷卻中技能不關 AUTO
 	if idx == 5:
-		_try_cast_ult()
+		if player.ult_gauge >= 100.0 and not player.dead:
+			if auto_on:
+				_set_auto(false)
+			_try_cast_ult()
 		return
 	var combo := current_combo()
 	if idx >= combo.size() or idx >= combo_slots_unlocked():
@@ -1149,6 +1159,10 @@ func _cast_slot(idx: int) -> void:
 	var move := GameData.move_by_id(String(profile["class_id"]), String(combo[idx]))
 	if move.is_empty():
 		return
+	if player.move_cd_left(String(move["id"])) > 0.0:
+		return
+	if auto_on:
+		_set_auto(false)
 	_cast_move(move)
 
 
@@ -1197,9 +1211,8 @@ func _nearest_pickup() -> Pickup:
 # ---------------- 戰鬥 ----------------
 
 func _manual_attack() -> void:
-	if auto_on:
+	if player.try_attack() and auto_on:
 		_set_auto(false)
-	player.try_attack()
 
 
 func _manual_skill() -> void:
@@ -2365,6 +2378,8 @@ func _layout_hud_top() -> void:
 		label_w = minf(label_w, vp.x - 244.0 - 74.0 - 4.0)
 	name_label.size = Vector2(label_w, 22)
 	power_label.size = Vector2(label_w, 18)
+	if status_card:
+		_anc(status_card, 0, 0, 0, 0, 4, 4, 74.0 + _hud_bar_w + 12.0, 92)
 
 
 func _build_ui() -> void:
@@ -2380,9 +2395,16 @@ func _build_ui() -> void:
 	ui_layer.add_child(joystick)
 
 	hud = Control.new()
+	hud.theme = ui_theme
 	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_layer.add_child(hud)
+	# 左上狀態底卡（深色金邊，襯托頭像/血條/戰力）
+	status_card = PanelContainer.new()
+	status_card.add_theme_stylebox_override("panel", _sb(Color(0.055, 0.07, 0.105, 0.88), Color(0.84, 0.68, 0.35), 10, 2))
+	status_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_anc(status_card, 0, 0, 0, 0, 4, 4, 280, 92)
+	hud.add_child(status_card)
 
 	# ---- 新 HUD（參考圖佈局：左上狀態、右上貨幣+任務、右下技能格+大攻擊鈕）----
 	# 左上：頭像框 + 等級名 + HP（綠）/ MP（藍）條
@@ -2474,7 +2496,7 @@ func _build_ui() -> void:
 	quest_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(quest_card)
 	quest_title_label = _label("", 15, Color(1.0, 0.92, 0.65))
-	_anc(quest_title_label, 1, 0, 1, 0, -208, 52, -84, 74)
+	_anc(quest_title_label, 1, 0, 1, 0, -208, 52, -16, 74)
 	quest_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	quest_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(quest_title_label)
@@ -2483,18 +2505,20 @@ func _build_ui() -> void:
 	quest_prog_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(quest_prog_label)
 	var quest_go := _button("去", 14)
-	_anc(quest_go, 1, 0, 1, 0, -80, 52, -42, 76)
+	_anc(quest_go, 1, 0, 1, 0, -72, 76, -16, 100)
 	quest_go.pressed.connect(_quest_nav_start)
 	hud.add_child(quest_go)
-	var quest_hint := _label("點擊自動尋路", 12, Color(0.45, 0.95, 0.75))
-	_anc(quest_hint, 1, 0, 1, 0, -150, 78, -12, 98)
+	var quest_hint := _label("點「去」自動尋路", 12, Color(0.45, 0.95, 0.75))
+	_anc(quest_hint, 1, 0, 1, 0, -150, 78, -76, 98)
 	quest_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	quest_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(quest_hint)
-	var quest_info := _round_button("i", 14, 24)
-	_anc(quest_info, 1, 0, 1, 0, -38, 52, -14, 76)
-	quest_info.pressed.connect(func() -> void: _open_panel("quest"))
-	hud.add_child(quest_info)
+	# 點任務標題開任務面板（取代冗餘 i 鈕，騰出標題寬度）
+	var quest_tap := _button("", 14)
+	_anc(quest_tap, 1, 0, 1, 0, -208, 50, -16, 76)
+	quest_tap.modulate = Color(1, 1, 1, 0)
+	quest_tap.pressed.connect(func() -> void: _open_panel("quest"))
+	hud.add_child(quest_tap)
 
 	# 選單鈕直列（右緣，任務卡下方）
 	var menu_defs := [["角", "character"], ["包", "bag"], ["裝", "equip"], ["招", "moves"], ["靈", "spirits"], ["系", "system"]]
@@ -2626,14 +2650,20 @@ func _build_ui() -> void:
 		cd_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cd_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(cd_label)
-		var num_label := _label(str(i + 1), 11, Color(1.0, 0.95, 0.85))
-		num_label.position = Vector2(2, 44)
-		num_label.size = Vector2(12, 16)
+		var num_label := _label(str(i + 1), 10, Color(1.0, 0.95, 0.85))
+		num_label.position = Vector2(2, 1)
+		num_label.size = Vector2(12, 14)
 		num_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(num_label)
-		var name_l := _label("", 11)
-		name_l.position = Vector2(14, 46)
-		name_l.size = Vector2(48, 14)
+		var name_bg := ColorRect.new()
+		name_bg.color = Color(0.05, 0.06, 0.09, 0.72)
+		name_bg.position = Vector2(2, 46)
+		name_bg.size = Vector2(58, 14)
+		name_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sb.add_child(name_bg)
+		var name_l := _label("", 10)
+		name_l.position = Vector2(2, 46)
+		name_l.size = Vector2(58, 14)
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(name_l)
@@ -2692,7 +2722,7 @@ func _build_ui() -> void:
 		picon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pb.add_child(picon)
 		var cnt := _label("0", 12, Color(1.0, 0.95, 0.85))
-		cnt.position = Vector2(34, 36)
+		cnt.position = Vector2(38, 1)
 		cnt.size = Vector2(22, 16)
 		cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		cnt.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2748,6 +2778,7 @@ func _build_panel_shell() -> void:
 	ui_layer.add_child(panel_dim)
 
 	panel_box = PanelContainer.new()
+	panel_box.theme = ui_theme
 	_layout_panel()
 	get_tree().root.size_changed.connect(_layout_panel)
 	panel_box.add_theme_stylebox_override("panel", _sb(Color(0.10, 0.11, 0.15, 0.97), Color(0.78, 0.64, 0.32), 6, 2))
@@ -2771,9 +2802,14 @@ func _build_panel_shell() -> void:
 	close_btn.pressed.connect(_close_panel)
 	head.add_child(close_btn)
 	var scroll := ScrollContainer.new()
+	panel_scroll = scroll
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
+	panel_footer = VBoxContainer.new()
+	panel_footer.add_theme_constant_override("separation", 6)
+	panel_footer.visible = false
+	vbox.add_child(panel_footer)
 	panel_content = VBoxContainer.new()
 	panel_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel_content.add_theme_constant_override("separation", 8)
@@ -2782,22 +2818,22 @@ func _build_panel_shell() -> void:
 
 func _build_title_screen() -> void:
 	title_screen = Control.new()
+	title_screen.theme = ui_theme
 	title_screen.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(title_screen)
 	var bg := ColorRect.new()
 	bg.color = Color(0.07, 0.08, 0.12)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	title_screen.add_child(bg)
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 36)
-	margin.add_theme_constant_override("margin_bottom", 24)
-	title_screen.add_child(margin)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	title_screen.add_child(center)
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
-	margin.add_child(vbox)
+	vbox.custom_minimum_size.x = clampf(get_viewport_rect().size.x - 48.0, 300.0, 520.0)
+	center.add_child(vbox)
+	get_tree().root.size_changed.connect(func() -> void:
+		vbox.custom_minimum_size.x = clampf(get_viewport_rect().size.x - 48.0, 300.0, 520.0))
 	var title := _label("蝦咪無雙", 64, Color(1.0, 0.88, 0.45), true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
@@ -3116,6 +3152,12 @@ func _log(_text: String) -> void:
 func _clear_panel() -> void:
 	for c in panel_content.get_children():
 		c.queue_free()
+	if panel_footer:
+		for c in panel_footer.get_children():
+			c.queue_free()
+		panel_footer.visible = false
+	if panel_scroll:
+		panel_scroll.scroll_vertical = 0
 
 
 func _open_panel(kind: String) -> void:
@@ -3143,6 +3185,10 @@ func _close_panel() -> void:
 	get_tree().paused = false
 	compute_stats()
 	_update_hud()
+	# 關窗後釋放 GUI 焦點，WASD 立刻恢復（Web 再把焦點拉回 canvas）
+	get_viewport().gui_release_focus()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("document.getElementById('canvas')?.focus()")
 
 
 func _refresh_panel() -> void:
@@ -3356,18 +3402,19 @@ func _panel_bag() -> void:
 			cell.disabled = true
 		grid.add_child(cell)
 	if _inv_selected >= 0 and _inv_selected < profile["inventory"].size():
+		panel_footer.visible = true
 		var entry: Dictionary = profile["inventory"][_inv_selected]
-		panel_content.add_child(_plabel(_entry_name(entry), 19, Color(1.0, 0.9, 0.55)))
+		panel_footer.add_child(_plabel(_entry_name(entry), 19, Color(1.0, 0.9, 0.55)))
 		# 操作鈕用兩欄格狀排列，窄螢幕時自動換列，不撐寬面板
 		var row := GridContainer.new()
 		row.columns = 2
 		row.add_theme_constant_override("h_separation", 8)
 		row.add_theme_constant_override("v_separation", 8)
-		panel_content.add_child(row)
+		panel_footer.add_child(row)
 		match String(entry["kind"]):
 			"item":
 				var item: Dictionary = GameData.ITEMS[entry["id"]]
-				panel_content.add_child(_plabel(String(item["desc"]), 15))
+				panel_footer.add_child(_plabel(String(item["desc"]), 15))
 				if String(entry["id"]) in ["potion_s", "potion_l"]:
 					var use_btn := _button("使用", 16)
 					var use_id := String(entry["id"])
@@ -3400,7 +3447,7 @@ func _panel_bag() -> void:
 				row.add_child(sell_btn)
 			"xuepo":
 				var xp: Dictionary = GameData.xuepo_by_id(String(entry["id"]))
-				panel_content.add_child(_plabel("效果：%s（去鐵匠鑲嵌）" % GameData.stats_text(xp["stats"]), 15))
+				panel_footer.add_child(_plabel("效果：%s（去鐵匠鑲嵌）" % GameData.stats_text(xp["stats"]), 15))
 				var sell_btn := _button("出售 %d 金" % int(xp.get("sell", 40)), 16)
 				sell_btn.pressed.connect(func() -> void:
 					profile["gold"] = int(profile["gold"]) + int(xp.get("sell", 40))
@@ -3411,17 +3458,17 @@ func _panel_bag() -> void:
 				row.add_child(sell_btn)
 			"equip":
 				var eq: Dictionary = entry["equip"]
-				panel_content.add_child(_plabel("%s・%s・需求 Lv.%d%s" % [String(GameData.EQUIP_SLOT_NAMES[String(eq["slot"])]), String(GameData.EQUIP_TIERS[int(eq["tier"]) - 1]["prefix"]), int(eq["req_level"]), "・【封印中】" if bool(eq.get("sealed", false)) else ""], 15))
-				panel_content.add_child(_plabel(GameData.stats_text(eq["stats"]), 15))
+				panel_footer.add_child(_plabel("%s・%s・需求 Lv.%d%s" % [String(GameData.EQUIP_SLOT_NAMES[String(eq["slot"])]), String(GameData.EQUIP_TIERS[int(eq["tier"]) - 1]["prefix"]), int(eq["req_level"]), "・【封印中】" if bool(eq.get("sealed", false)) else ""], 15))
+				panel_footer.add_child(_plabel(GameData.stats_text(eq["stats"]), 15))
 				if bool(eq.get("sealed", false)):
-					panel_content.add_child(_plabel("封印裝備：解封後開出鬼氣詞條才能穿戴。", 14, Color(1.0, 0.82, 0.35)))
+					panel_footer.add_child(_plabel("封印裝備：解封後開出鬼氣詞條才能穿戴。", 14, Color(1.0, 0.82, 0.35)))
 				elif int(eq["tier"]) >= 2:
-					panel_content.add_child(_plabel("鬼氣詞條：%s" % _affixes_text(eq), 14, Color(0.80, 0.65, 1.0)))
+					panel_footer.add_child(_plabel("鬼氣詞條：%s" % _affixes_text(eq), 14, Color(0.80, 0.65, 1.0)))
 				var worn: Dictionary = profile["equipment"].get(String(eq["slot"]), {})
 				if not worn.is_empty():
-					panel_content.add_child(_plabel("與身上「%s」比較：%s" % [String(worn["name"]), _stat_diff_text(eq["stats"], worn["stats"])], 14, Color(0.85, 0.9, 1.0)))
+					panel_footer.add_child(_plabel("與身上「%s」比較：%s" % [String(worn["name"]), _stat_diff_text(eq["stats"], worn["stats"])], 14, Color(0.85, 0.9, 1.0)))
 				else:
-					panel_content.add_child(_plabel("（該部位目前未裝備）", 14, Color(0.7, 0.75, 0.8)))
+					panel_footer.add_child(_plabel("（該部位目前未裝備）", 14, Color(0.7, 0.75, 0.8)))
 				var reroll_btn := _button("洗鍊（5 寶石）", 16)
 				reroll_btn.disabled = int(profile.get("gems", 0)) < 5
 				reroll_btn.pressed.connect(func() -> void:
@@ -5612,6 +5659,25 @@ func _run_autotest() -> void:
 		if ch is StaticBody2D:
 			static_count += 1
 	_check(static_count >= 10, "v22 city static colliders >= 10 (got %d)" % static_count)
+	# v23 規格書修復檢查
+	_check(ui_theme != null and ui_theme.default_font != null, "v23 global ui theme font")
+	_check(status_card != null, "v23 status card exists")
+	_set_auto(true)
+	_cast_slot(4)
+	_check(auto_on, "v23 AUTO stays on locked slot click")
+	_set_auto(false)
+	_inv_selected = 0
+	_open_panel("bag")
+	await get_tree().create_timer(0.2).timeout
+	_check(panel_footer.visible and panel_footer.get_child_count() > 0, "v23 bag footer fixed actions")
+	await _shot("v23_bag_footer.png")
+	_close_panel()
+	_open_panel("equip")
+	await get_tree().create_timer(0.2).timeout
+	_check(panel_scroll.scroll_vertical == 0, "v23 equip scroll reset top")
+	await _shot("v23_equip_top.png")
+	_close_panel()
+	_check(get_viewport().gui_get_focus_owner() == null, "v23 focus released after close")
 	player.global_position = Vector2(700, 400)
 	camera.global_position = player.global_position
 	camera.reset_smoothing()
@@ -5668,7 +5734,7 @@ func _run_autotest() -> void:
 	_check(icons_fit19, "v19 bag icons stay inside cells")
 	await _shot("v19_bag_narrow.png")
 	_close_panel()
-	_check(quest_title_label.get_global_rect().end.x <= vp19.x - 80.0, "v19 quest title clears go/info buttons")
+	_check(quest_title_label.get_global_rect().end.x <= vp19.x - 14.0, "v23 quest title full width (no i button)")
 	var saved_class19 := String(profile["class_id"])
 	profile["class_id"] = "huandao"
 	_update_hud()

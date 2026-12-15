@@ -21,6 +21,7 @@ func _ready() -> void:
 	_sprite.z_index = 20
 	add_child(_sprite)
 	_label = Label.new()
+	_label.add_theme_font_override("font", preload("res://assets/fonts/LXGWWenKaiTC-Regular.ttf"))
 	_label.position = Vector2(-30, -34)
 	_label.size = Vector2(60, 16)
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
