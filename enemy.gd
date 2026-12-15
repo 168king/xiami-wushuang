@@ -35,6 +35,7 @@ var _flash := 0.0
 var _enraged := false
 var _boss_pattern := 0
 var _telegraph: Polygon2D
+var _shadow: Polygon2D
 var _seal_ring: Line2D
 var _seal_label: Label
 var _telegraph_dir := Vector2.RIGHT
@@ -69,14 +70,14 @@ func _ready() -> void:
 	shape.position = Vector2(0, -6)
 	add_child(shape)
 
-	var shadow := Polygon2D.new()
-	shadow.polygon = PackedVector2Array([
-		Vector2(-20, 0), Vector2(-12, -5), Vector2(12, -5), Vector2(20, 0), Vector2(12, 5), Vector2(-12, 5),
+	_shadow = Polygon2D.new()
+	_shadow.polygon = PackedVector2Array([
+		Vector2(-24, 0), Vector2(-14, -6), Vector2(14, -6), Vector2(24, 0), Vector2(14, 6), Vector2(-14, 6),
 	])
-	shadow.color = Color(0, 0, 0, 0.30)
-	shadow.position = Vector2(0, 2)
-	shadow.z_index = -1
-	add_child(shadow)
+	_shadow.color = Color(0, 0, 0, 0.38)
+	_shadow.position = Vector2(0, 3)
+	_shadow.z_index = -1
+	add_child(_shadow)
 
 	body = Sprite2D.new()
 	body.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -244,10 +245,16 @@ func _physics_process(delta: float) -> void:
 			var h := absf(sin(_walk_time * 1.7))
 			body.position.y = -h * 10.0
 			body.rotation = sin(_walk_time * 1.7) * 0.05
+			if _shadow:
+				_shadow.scale = Vector2(1.0 - h * 0.30, 1.0 - h * 0.30)
+				_shadow.color = Color(0, 0, 0, 0.38 - h * 0.16)
 			body.scale = Vector2(_base_scale.x * hsx * (1.0 + 0.09 * (1.0 - h)), _base_scale.y * hsy * (1.0 - 0.11 * (1.0 - h))) * _strike_scale
 		else:
-			body.position.y = -absf(sin(_walk_time)) * 2.4
+			body.position.y = -absf(sin(_walk_time)) * 1.6
 			body.rotation = sin(_walk_time) * 0.045
+			if _shadow:
+				_shadow.scale = Vector2.ONE
+				_shadow.color = Color(0, 0, 0, 0.38)
 			body.scale = Vector2(_base_scale.x * hsx, _base_scale.y * hsy) * _strike_scale
 	else:
 		body.position.y = 0.0

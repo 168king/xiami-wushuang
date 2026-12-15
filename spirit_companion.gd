@@ -44,7 +44,7 @@ func _process(delta: float) -> void:
 		return
 	_bob += delta * 3.0
 	if _spr:
-		_spr.position.y = sin(_bob) * 5.0
+		_spr.position.y = sin(_bob) * 2.5
 	skill_cd = maxf(0.0, skill_cd - delta)
 	var player: Node2D = game.player
 	# 飛撿：找磁吸半徑內最近的掉落物

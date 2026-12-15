@@ -72,12 +72,26 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, world_size), Color(0.23, 0.26, 0.32))
 	if map_kind == "stone":
 		var center := world_size * 0.5
+		# 十字大道（暖色石板路，連接四方）
+		draw_line(Vector2(center.x, 30), Vector2(center.x, world_size.y - 30), Color(0.55, 0.47, 0.36, 0.30), 150.0)
+		draw_line(Vector2(30, center.y), Vector2(world_size.x - 30, center.y), Color(0.55, 0.47, 0.36, 0.30), 150.0)
+		draw_line(Vector2(center.x, 30), Vector2(center.x, world_size.y - 30), Color(0.62, 0.54, 0.42, 0.22), 110.0)
+		draw_line(Vector2(30, center.y), Vector2(world_size.x - 30, center.y), Color(0.62, 0.54, 0.42, 0.22), 110.0)
+		# 中央廣場八角紋章
 		for ring in 3:
 			var r := 150.0 + ring * 70.0
 			draw_colored_polygon(PackedVector2Array([
 				center + Vector2(0, -r * 0.6), center + Vector2(r, 0),
 				center + Vector2(0, r * 0.6), center + Vector2(-r, 0),
-			]), Color(0.30, 0.33, 0.40, 0.28))
+			]), Color(0.48, 0.40, 0.30, 0.30))
+		var med: PackedVector2Array = []
+		for i in 24:
+			var ang := TAU * float(i) / 24.0
+			med.append(center + Vector2(cos(ang) * 95.0, sin(ang) * 58.0))
+		draw_colored_polygon(med, Color(0.40, 0.33, 0.24, 0.35))
+		var med_line: PackedVector2Array = med.duplicate()
+		med_line.append(med[0])
+		draw_polyline(med_line, Color(0.72, 0.60, 0.38, 0.55), 3.0)
 	else:
 		for i in range(_path_points.size() - 1):
 			draw_line(_path_points[i], _path_points[i + 1], Color(0.42, 0.36, 0.26, 0.30), 46.0)

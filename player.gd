@@ -59,10 +59,10 @@ func _ready() -> void:
 
 	shadow = Polygon2D.new()
 	shadow.polygon = PackedVector2Array([
-		Vector2(-20, 0), Vector2(-12, -5), Vector2(12, -5), Vector2(20, 0), Vector2(12, 5), Vector2(-12, 5),
+		Vector2(-24, 0), Vector2(-14, -6), Vector2(14, -6), Vector2(24, 0), Vector2(14, 6), Vector2(-14, 6),
 	])
-	shadow.color = Color(0, 0, 0, 0.30)
-	shadow.position = Vector2(0, 2)
+	shadow.color = Color(0, 0, 0, 0.38)
+	shadow.position = Vector2(0, 3)
 	shadow.z_index = -1
 	add_child(shadow)
 
