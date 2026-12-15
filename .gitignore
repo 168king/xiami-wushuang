@@ -1,0 +1,7 @@
+.godot/
+build/
+test_shots/
+templates_extract/
+godot.zip
+templates.tpz
+Godot_v4.8-stable_linux.x86_64
