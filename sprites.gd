@@ -362,6 +362,8 @@ const ENEMY_ART := {
 	"huohu": "huohu", "mujing": "mon_mujing", "jinshi": "mon_jinshi",
 	"shuishe": "mon_shuishe", "tukuilei": "mon_tukui",
 	"shanjingwang": "mon_shanjing", "mantis": "mon_mantis",
+	"shirendie": "mon_shirendie", "yaohou": "mon_yaohou", "yaohua": "mon_yaohua",
+	"heisha": "mon_heisha", "hujing": "mon_hujing",
 }
 
 
@@ -681,7 +683,11 @@ static func carriage_texture() -> Texture2D:
 	return _art("deco_carriage")
 
 
-static func statue_texture() -> Texture2D:
+static func orb_ring_texture(red: bool) -> Texture2D:
+	return _art("orb_ring_red" if red else "orb_ring_blue")
+
+
+func statue_texture() -> Texture2D:
 	return _art("deco_statue")
 
 

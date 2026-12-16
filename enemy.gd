@@ -410,6 +410,16 @@ func boss_telegraph_active() -> bool:
 	return is_boss and _state == "boss_windup"
 
 
+func interrupt() -> void:
+	# 被暴擊打斷前搖：取消本次攻擊，短暫硬直
+	if dead:
+		return
+	if _state == "windup" or _state == "boss_windup" or _state == "cast_windup":
+		_state = "recover"
+		_state_timer = 0.38
+		_strike_scale = Vector2.ONE
+
+
 func take_damage(amount: int, from_dir: Vector2, knock_power: float) -> void:
 	if dead:
 		return

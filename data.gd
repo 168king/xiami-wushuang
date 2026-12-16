@@ -102,6 +102,11 @@ const ENEMIES := {
 	"shanjingwang": {"name": "殭屍王", "element": 4, "race": 1, "hp": 780, "atk": 22, "speed": 100.0, "xp": 120, "gold": 150, "ranged": false, "scale": 1.7, "color": Color(0.55, 0.62, 0.35), "elite": true},
 	"mantis": {"name": "螳螂妖王", "element": 1, "race": 2, "hp": 2100, "atk": 30, "speed": 96.0, "xp": 300, "gold": 400, "ranged": false, "scale": 3.1, "color": Color(0.45, 0.75, 0.40), "boss": true},
 	"kuangzhu": {"name": "豬妖", "element": 4, "race": 0, "hp": 420, "atk": 16, "speed": 128.0, "xp": 70, "gold": 80, "ranged": false, "scale": 1.5, "color": Color(0.62, 0.45, 0.38), "elite": true},
+	"shirendie": {"name": "食人蝶妖", "element": 1, "race": 2, "hp": 130, "atk": 13, "speed": 122.0, "xp": 30, "gold": 20, "ranged": false, "scale": 1.05, "color": Color(0.45, 0.75, 0.35)},
+	"yaohou": {"name": "妖猴", "element": 4, "race": 0, "hp": 165, "atk": 15, "speed": 112.0, "xp": 34, "gold": 22, "ranged": false, "scale": 1.1, "color": Color(0.60, 0.45, 0.30)},
+	"yaohua": {"name": "妖花精", "element": 1, "race": 1, "hp": 150, "atk": 16, "speed": 96.0, "xp": 36, "gold": 24, "ranged": true, "scale": 1.1, "color": Color(0.55, 0.85, 0.45)},
+	"heisha": {"name": "黑煞狼", "element": 0, "race": 0, "hp": 185, "atk": 17, "speed": 134.0, "xp": 40, "gold": 26, "ranged": false, "scale": 1.15, "color": Color(0.85, 0.30, 0.30)},
+	"hujing": {"name": "虎精小王", "element": 3, "race": 0, "hp": 650, "atk": 24, "speed": 108.0, "xp": 160, "gold": 180, "ranged": false, "scale": 1.6, "color": Color(0.95, 0.55, 0.25), "elite": true},
 }
 
 # 波次：每波的敵人 id 列表；最後一波後出 Boss
@@ -117,6 +122,11 @@ const XUEPO := [
 	{"id": "xp_shanjing", "name": "殭屍血珀", "desc": "吸血4%", "stats": {"lifesteal": 4}, "from": "shanjingwang"},
 	{"id": "xp_mantis", "name": "螳螂妖王血珀", "desc": "必殺傷+20%", "stats": {"critdmg": 20}, "from": "mantis"},
 	{"id": "xp_kuangzhu", "name": "豬妖血珀", "desc": "狠+3", "stats": {"hen": 3}, "from": "kuangzhu"},
+	{"id": "xp_shirendie", "name": "蝶妖血珀", "desc": "快+2", "stats": {"kuai": 2}, "from": "shirendie"},
+	{"id": "xp_yaohou", "name": "猴妖血珀", "desc": "狠+3", "stats": {"hen": 3}, "from": "yaohou"},
+	{"id": "xp_yaohua", "name": "花精血珀", "desc": "智+3", "stats": {"zhi": 3}, "from": "yaohua"},
+	{"id": "xp_heisha", "name": "黑煞血珀", "desc": "準+3", "stats": {"zhun": 3}, "from": "heisha"},
+	{"id": "xp_hujing", "name": "虎精血珀", "desc": "必殺傷+12%", "stats": {"critdmg": 12}, "from": "hujing"},
 ]
 
 # 鍛造（攻略網：裝備可鍛造 3 次）
@@ -231,8 +241,8 @@ const MAPS := {
 	},
 	"taohua": {
 		"name": "世外桃源", "kind": "field", "size": Vector2(1800, 1800),
-		"ground": "grass", "req_level": 3, "desc": "桃花林深處，蛇妖與木精妖出沒",
-		"spawns": [["mujing", 5, 6.0], ["shuishe", 4, 7.0], ["huohu", 3, 6.0]],
+		"ground": "grass", "req_level": 3, "desc": "桃花谷妖魔盤踞，虎精小王坐鎮深處",
+		"spawns": [["shirendie", 4, 6.0], ["yaohou", 4, 7.0], ["yaohua", 3, 7.0], ["heisha", 3, 8.0], ["hujing", 1, 45.0], ["shuishe", 2, 8.0]],
 	},
 	"yaozhi": {
 		"name": "蛇魔谷", "kind": "field", "size": Vector2(2000, 2000),
@@ -304,7 +314,7 @@ static func element_counter(move_element: int, enemy_element: int) -> float:
 
 
 static func xp_need(level: int) -> int:
-	return int(90.0 * pow(float(level), 1.45))
+	return int(300.0 * pow(float(level), 1.55))
 
 
 static func offline_rewards(seconds: float) -> Dictionary:
@@ -345,12 +355,17 @@ const CODEX_ENTRIES := {
 	"tukuilei": {"map": "yaozhi", "stat": "zhi", "per_star": [1, 2, 4, 6, 10], "need": [1, 2, 4, 6, 10]},
 	"shanjingwang": {"map": "yaozhi", "stat": "lifesteal", "per_star": [1, 2, 3, 4, 6], "need": [1, 2, 3, 5, 8]},
 	"mantis": {"map": "luanzang", "stat": "critdmg", "per_star": [5, 10, 16, 24, 35], "need": [1, 2, 3, 4, 6]},
+	"shirendie": {"map": "taohua", "stat": "kuai", "per_star": [1, 2, 3, 5, 8], "need": [1, 2, 4, 6, 10]},
+	"yaohou": {"map": "taohua", "stat": "hen", "per_star": [1, 2, 3, 5, 8], "need": [1, 2, 4, 6, 10]},
+	"yaohua": {"map": "taohua", "stat": "zhi", "per_star": [1, 2, 4, 6, 10], "need": [1, 2, 4, 6, 10]},
+	"heisha": {"map": "taohua", "stat": "zhun", "per_star": [1, 2, 3, 5, 8], "need": [1, 2, 4, 6, 10]},
+	"hujing": {"map": "taohua", "stat": "hen", "per_star": [2, 4, 7, 11, 16], "need": [1, 2, 3, 5, 8]},
 }
 const CODEX_MILESTONES := [15, 50, 120, 250, 500]
 const CODEX_ELITE_MILESTONES := [3, 8, 20, 40, 80]
 const CODEX_BONDS := [
 	{"id": "bond_gudao", "name": "谷道除妖錄", "ids": ["huohu", "mujing", "kuangzhu"], "req_star": 1, "bonus": {"gold_pct": 12, "kuai": 3}},
-	{"id": "bond_taohua", "name": "桃源伏靈記", "ids": ["mujing", "shuishe", "huohu"], "req_star": 2, "bonus": {"xp_pct": 15, "zhun": 4}},
+	{"id": "bond_taohua", "name": "桃源伏靈記", "ids": ["shirendie", "yaohua", "hujing"], "req_star": 2, "bonus": {"xp_pct": 15, "zhun": 4}},
 	{"id": "bond_yaozhi", "name": "蛇魔鎮魂誌", "ids": ["jinshi", "tukuilei", "shanjingwang"], "req_star": 2, "bonus": {"wen": 8, "hp": 120}},
 	{"id": "bond_luanzang", "name": "王陵破魔譜", "ids": ["tukuilei", "shuishe", "jinshi", "mantis"], "req_star": 3, "bonus": {"boss_dmg_pct": 15, "hen": 10}},
 ]

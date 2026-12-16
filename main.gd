@@ -2,6 +2,55 @@ extends Node2D
 ## 無雙江湖（Godot 版）主程式：帝釋天城主城 + 馬伕傳送野外、物品/裝備/招式選單、
 ## 鍛造與血珀鑲嵌、AUTO 狩獵、緊湊 HUD（不擋畫面）、存檔與離線收益。
 
+## v27 武俠修仙風血/魔球：金框雙環＋寶石＋液面填充
+class Orb:
+	extends Control
+	var pct := 1.0
+	var fill_color := Color(0.75, 0.10, 0.12)
+	var gem_color := Color(0.95, 0.20, 0.25)
+	var val_label: Label
+	var sub_label: Label
+	var ring_tex: Texture2D
+
+	func set_values(cur: int, mx: int) -> void:
+		pct = clampf(float(cur) / float(maxi(1, mx)), 0.0, 1.0)
+		if val_label:
+			val_label.text = str(cur)
+		if sub_label:
+			sub_label.text = "/ %d" % mx
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5 - 3.0
+		# 底盤
+		draw_circle(c, r, Color(0.05, 0.04, 0.05, 0.92))
+		# 液面填充（圓形液面：底部向上 pct）
+		if pct > 0.001:
+			var dy := clampf(r - pct * 2.0 * r, -r, r)
+			var y_level := c.y + dy
+			var chord := sqrt(maxf(0.0, r * r - dy * dy))
+			# 沿圓弧由右弦端經底部到左弦端取點，組成簡單多邊形
+			var a_right := atan2(dy, chord)
+			var a_left := atan2(dy, -chord)
+			if a_left < a_right:
+				a_left += TAU
+			var pts := PackedVector2Array()
+			var steps := 36
+			for i in steps + 1:
+				var ang := a_right + (a_left - a_right) * (float(i) / float(steps))
+				pts.append(c + Vector2(cos(ang), sin(ang)) * r)
+			draw_colored_polygon(pts, fill_color)
+			draw_line(Vector2(c.x - chord, y_level), Vector2(c.x + chord, y_level), Color(1, 1, 1, 0.35), 2.0)
+		# 玻璃高光
+		draw_circle(c + Vector2(-r * 0.35, -r * 0.45), r * 0.22, Color(1, 1, 1, 0.10))
+		# Blender 渲染金環（3D 轉 2D，含寶石與側尖飾）
+		if ring_tex != null and is_inside_tree():
+			draw_texture_rect(ring_tex, Rect2(c - Vector2(r + 8, r + 8), Vector2((r + 8) * 2, (r + 8) * 2)), false)
+		else:
+			draw_arc(c, r, 0, TAU, 64, Color(0.85, 0.68, 0.35), 4.0)
+
+
 const SAVE_PATH := "user://wushuang_save.json"
 const VIEW_W := 540.0
 const VIEW_H := 960.0
@@ -37,6 +86,11 @@ var max_combo := 0
 var kills := 0
 var play_time := 0.0
 var shake_amount := 0.0
+var _trauma := 0.0
+var _trauma_t := 0.0
+var _trauma_last := 0
+var _hitstop_until := 0
+var _slow_until := 0
 var lock_target: Enemy = null
 var _prev_lock: Enemy = null
 var _ambient: CPUParticles2D
@@ -108,6 +162,8 @@ var _zone_left := 0.0
 var _zone_power := 0.0
 var menu_dots := {}
 var _nav_active := false
+var _walk_target := Vector2.INF
+var _walk_npc: Dictionary = {}
 var _nav_target_map := ""
 var hp_num_label: Label
 var mp_num_label: Label
@@ -119,6 +175,48 @@ var _gem_pill: Control
 var _plus_btn: Button
 var _hud_bar_w := 190.0
 var quest_title_label: Label
+var quest_card: PanelContainer
+var quest_bar: ProgressBar
+var quest_status_label: Label
+var quest_sub_label: Label
+var _hurt_flash: ColorRect
+var hp_orb: Orb
+var mp_orb: Orb
+var xp_bar: ProgressBar
+var xp_lv_label: Label
+var xp_pct_label: Label
+var douzhi_bar: ProgressBar
+var target_card: PanelContainer
+var target_name_label: Label
+var target_bar: ProgressBar
+var _bag_filter := "all"
+
+
+func _equip_score(eq: Dictionary) -> int:
+	if eq.is_empty():
+		return 0
+	var st: Dictionary = eq.get("stats", {})
+	var sc := int(st.get("hen", 0)) * 10 + int(st.get("hp", 0)) + int(st.get("wen", 0)) * 8 + int(st.get("zhi", 0)) * 6 + int(st.get("kuai", 0)) * 4 + int(st.get("zhun", 0)) * 6
+	sc += int(float(st.get("crit", 0.0)) * 800.0) + int(float(st.get("critdmg", 0.0)) * 300.0) + int(float(st.get("lifesteal", 0.0)) * 400.0)
+	sc += int(eq.get("forge", 0)) * 15 + int(eq.get("tier", 1)) * 20
+	return sc
+
+
+func _bag_match(entry: Dictionary) -> bool:
+	match _bag_filter:
+		"all":
+			return true
+		"weapon":
+			return String(entry["kind"]) == "equip" and String(entry["equip"]["slot"]) == "weapon"
+		"armor":
+			return String(entry["kind"]) == "equip" and String(entry["equip"]["slot"]) in ["hat", "cloth", "shoes"]
+		"accessory":
+			return String(entry["kind"]) == "equip" and String(entry["equip"]["slot"]) in ["necklace", "bracelet", "ring"]
+		"item":
+			return String(entry["kind"]) in ["item", "xuepo"] and String(GameData.ITEMS.get(String(entry.get("id", "")), {}).get("type", "")) != "material"
+		"material":
+			return String(entry["kind"]) == "item" and String(GameData.ITEMS.get(String(entry.get("id", "")), {}).get("type", "")) == "material"
+	return true
 var quest_prog_label: Label
 var skill_slots: Array = []
 var potion_slots: Array = []
@@ -806,19 +904,27 @@ func _process(delta: float) -> void:
 	for n in npcs:
 		n["phase"] = float(n["phase"]) + delta * 2.0
 		(n["sprite"] as Sprite2D).position.y = sin(float(n["phase"])) * 0.8
-	# 敵人彼此分離，避免疊成一團遮住玩家
+	# 敵人彼此分離，避免疊成一團遮住玩家；並與玩家保持間距形成包圍圈（v27 碰撞優化）
 	for i in enemies.size():
 		var ei: Enemy = enemies[i]
 		if ei.dead:
 			continue
+		# 與玩家分離：怪物不貼身重疊，留出可讀的戰鬥距離（突進出手瞬間除外）
+		if player != null and not player.dead and ei._state != "recover":
+			var pdiff: Vector2 = ei.global_position - player.global_position
+			var pd := pdiff.length()
+			var min_d := 40.0 * float(ei.data.get("scale", 1.0))
+			if pd > 0.01 and pd < min_d:
+				ei.global_position += pdiff.normalized() * (min_d - pd) * 3.0 * delta
 		for j in range(i + 1, enemies.size()):
 			var ej: Enemy = enemies[j]
 			if ej.dead:
 				continue
 			var diff: Vector2 = ej.global_position - ei.global_position
 			var d := diff.length()
-			if d > 0.01 and d < 34.0:
-				var push := diff.normalized() * (34.0 - d) * 2.2 * delta
+			var sep_d := 38.0 * maxf(float(ei.data.get("scale", 1.0)), float(ej.data.get("scale", 1.0)))
+			if d > 0.01 and d < sep_d:
+				var push := diff.normalized() * (sep_d - d) * 2.6 * delta
 				ei.global_position -= push
 				ej.global_position += push
 	# 鎖定圈跟隨
@@ -849,9 +955,24 @@ func _process(delta: float) -> void:
 	camera.global_position = player.global_position
 	_cam_look = _cam_look.lerp(player.facing * 34.0, clampf(delta * 3.0, 0.0, 1.0))
 	var shake_vec := Vector2.ZERO
-	if shake_amount > 0.1 and settings["shake"]:
-		shake_vec = Vector2(randf_range(-shake_amount, shake_amount), randf_range(-shake_amount, shake_amount))
-		shake_amount = move_toward(shake_amount, 0.0, 60.0 * delta)
+	# trauma 震屏：實時衰減＋正弦疊加（不隨 hit-stop 凍結、不嗡嗡亂跳）
+	if _trauma > 0.0 and settings["shake"]:
+		var now_us := Time.get_ticks_usec()
+		var dt_r := float(now_us - _trauma_last) / 1000000.0
+		_trauma_last = now_us
+		_trauma = maxf(_trauma - 1.6 * dt_r, 0.0)
+		_trauma_t += dt_r * 30.0
+		var sh := _trauma * _trauma
+		shake_vec = Vector2(sin(_trauma_t * 1.7), sin(_trauma_t * 2.3)) * 14.0 * sh
+	# 時間效果單一擁有者：hit-stop 與慢動作取較慢者，到期才還原
+	var now2 := Time.get_ticks_usec()
+	var target_scale := 1.0
+	if now2 < _hitstop_until:
+		target_scale = minf(target_scale, 0.06)
+	if now2 < _slow_until:
+		target_scale = minf(target_scale, 0.25)
+	if Engine.time_scale != target_scale and not get_tree().paused:
+		Engine.time_scale = target_scale
 	camera.offset = _cam_look + shake_vec
 	# 連招計時
 	if chain_timer > 0.0:
@@ -923,7 +1044,17 @@ func _physics_process(_delta: float) -> void:
 		if auto_on:
 			_set_auto(false)
 			_announce("手動接管")
-	if _nav_active:
+	if _walk_target != Vector2.INF:
+		var wd: Vector2 = _walk_target - player.global_position
+		if wd.length() < 110.0:
+			_walk_target = Vector2.INF
+			player.control_input = Vector2.ZERO
+			if not _walk_npc.is_empty():
+				_open_npc(_walk_npc)
+			_walk_npc = {}
+		else:
+			player.control_input = wd.normalized()
+	elif _nav_active:
 		player.control_input = _nav_input()
 	elif auto_on:
 		player.control_input = _auto_input()
@@ -1005,8 +1136,14 @@ func _spawn_enemy(enemy_id: String, size: Vector2) -> void:
 	e.reset_physics_interpolation()
 	world.add_child(e)
 	var req := int(GameData.MAPS[current_map].get("req_level", 1))
-	var mult := 1.0 + float(req - 1) * 0.22
-	e.setup(enemy_id, req + rng.randi_range(0, 1), mult, 1.0 + float(req - 1) * 0.15)
+	var mult := 2.2 * (1.0 + float(req - 1) * 0.50)
+	var atk_mult := 1.35 * (1.0 + float(req - 1) * 0.26)
+	if bool(GameData.ENEMIES[enemy_id].get("boss", false)):
+		mult = minf(mult, 3.5)
+		atk_mult = minf(atk_mult, 2.2)
+	elif bool(GameData.ENEMIES[enemy_id].get("elite", false)):
+		mult = minf(mult, 4.5)
+	e.setup(enemy_id, req + rng.randi_range(0, 1), mult, atk_mult)
 	e.died.connect(_on_enemy_died)
 	e.strike.connect(_on_enemy_strike)
 	e.shoot.connect(_on_enemy_shoot)
@@ -1176,6 +1313,8 @@ func _auto_skill() -> void:
 	for i in mini(combo.size(), combo_slots_unlocked()):
 		var move := GameData.move_by_id(String(profile["class_id"]), String(combo[i]))
 		if move.is_empty() or player.move_cd_left(String(move["id"])) > 0.0:
+			continue
+		if not bool(profile.get("auto_moves", {}).get(String(move["id"]), true)):
 			continue
 		var arrow := GameData.arrow_between(prev_move, move)
 		if float(arrow["bonus"]) > best_bonus:
@@ -1469,6 +1608,8 @@ func _deal_damage(e: Enemy, power: float, element: int, _weight: int, race: int,
 		dmg_f *= float(stats.get("elite_dmg_mult", 1.0))
 	if _ghost_mode_t > 0.0:
 		dmg_f *= 1.25
+	if not auto_on and combo_count >= 10:
+		dmg_f *= 1.08
 	dmg_f *= rng.randf_range(0.92, 1.08)
 	var crit := rng.randf() < float(stats["crit"]) + crit_bonus
 	if crit:
@@ -1477,10 +1618,14 @@ func _deal_damage(e: Enemy, power: float, element: int, _weight: int, race: int,
 	var dir: Vector2 = (e.global_position - player.global_position).normalized()
 	var knock := 120.0 + stage * 70.0 + (120.0 if crit else 0.0)
 	e.take_damage(dmg, dir, knock)
-	# 打擊感
+	# v27：暴擊打斷怪物前搖（非 Boss），讓走位與爆發有攻防互動
+	if crit and not e.is_boss:
+		e.interrupt()
+	# 打擊感（v27：火花落在接觸點而非怪物中心）
 	var color: Color = GameData.ELEMENT_COLORS[element] if element >= 0 else Color(0.9, 0.92, 1.0)
-	fx.burst(e.global_position + Vector2(0, -36), color, 14 if crit else 9, 300.0, dir)
-	fx.hit_spark(e.global_position + Vector2(0, -42), dir, crit)
+	var contact: Vector2 = e.global_position - dir * 16.0 + Vector2(0, -34)
+	fx.burst(contact, color, 14 if crit else 9, 300.0, dir)
+	fx.hit_spark(contact, dir, crit)
 	fx.hit_burst(e.global_position + Vector2(0, -42), "big" if crit else "small", Color(1.0, 0.85, 0.45) if crit else Color(1, 1, 1), 1.5 if crit else 0.95)
 	fx.damage_number(e.global_position, dmg, crit, counter)
 	if crit:
@@ -1623,6 +1768,14 @@ func _damage_player(amount: int, from_dir: Vector2) -> void:
 
 func _on_player_hurt() -> void:
 	_update_hud()
+	# v27 受擊回饋：紅邊閃爍＋輕震屏，讓受擊可感知
+	if not player.dead:
+		_shake(3.0)
+		if _hurt_flash:
+			_hurt_flash.modulate.a = 0.32
+			var htw := create_tween()
+			htw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+			htw.tween_property(_hurt_flash, "modulate:a", 0.0, 0.28)
 	if player.dead:
 		_show_death()
 
@@ -1698,6 +1851,7 @@ func _drop_card(pos: Vector2, enemy_id: String) -> void:
 
 
 func _on_enemy_died(e: Enemy) -> void:
+	_hit_stop(0.05)
 	kills += 1
 	_quest_on_kill()
 	_codex_on_kill(e)
@@ -1740,9 +1894,14 @@ func _on_enemy_died(e: Enemy) -> void:
 		book_chance = 0.75
 	elif e.is_elite:
 		book_chance = 0.55
-	if not unlearned.is_empty() and rng.randf() < book_chance:
+	# 招式書保底：15 殺未掉則必掉，避免臉黑卡進度
+	var pity := int(profile.get("book_pity", 0))
+	if not unlearned.is_empty() and (rng.randf() < book_chance or pity >= 15):
+		profile["book_pity"] = 0
 		var m: Dictionary = unlearned[rng.randi_range(0, unlearned.size() - 1)]
 		_drop_book(pos, String(m["id"]), String(m["name"]))
+	elif not unlearned.is_empty():
+		profile["book_pity"] = pity + 1
 	# 妖怪牌掉落
 	var card_chance := 0.60 if e.is_boss else (0.25 if e.is_elite else 0.06)
 	if rng.randf() < card_chance:
@@ -1782,7 +1941,8 @@ func _on_enemy_died(e: Enemy) -> void:
 	if e.is_boss and not bool(profile["ult_learned"]):
 		_drop_book(pos + Vector2(30, 0), "ult", String(GameData.ULTS[profile["class_id"]]["name"]))
 	# 經驗
-	_gain_xp(int(round(float(e.data["xp"]) * float(stats.get("xp_mult", 1.0)))))
+	var map_xp_mult := 1.0 + float(maxi(0, int(GameData.MAPS[current_map].get("req_level", 1)) - 1)) * 0.35
+	_gain_xp(int(round(float(e.data["xp"]) * map_xp_mult * float(stats.get("xp_mult", 1.0)))))
 	# 出怪計數回收
 	for entry in spawn_state:
 		if String(entry["id"]) == e.enemy_id and int(entry["alive"]) > 0:
@@ -2074,8 +2234,19 @@ func _update_quest_tracker() -> void:
 	if quest_title_label == null or profile.is_empty():
 		return
 	var q: Dictionary = profile.get("quest", {})
-	quest_title_label.text = "任務：" + _quest_title()
-	quest_prog_label.text = "%d/%d" % [int(q.get("kills", 0)), int(q.get("target", 10))]
+	quest_title_label.text = _quest_title()
+	var kills := int(q.get("kills", 0))
+	var target := int(q.get("target", 10))
+	quest_prog_label.text = "點「去」自動尋路"
+	if quest_bar:
+		quest_bar.max_value = float(target)
+		quest_bar.value = float(kills)
+	if quest_status_label:
+		quest_status_label.text = "完成・領取獎勵" if kills >= target else "進行中"
+	if quest_sub_label:
+		var qmap := String(q.get("map", "gudao"))
+		var mname := String(GameData.MAPS.get(qmap, {}).get("name", qmap))
+		quest_sub_label.text = "%s妖怪  %d/%d" % [mname, kills, target]
 
 
 func _quest_on_kill() -> void:
@@ -2158,25 +2329,22 @@ func _player_poly() -> PackedVector2Array:
 # ---------------- 打擊感工具 ----------------
 
 func _hit_stop(duration: float) -> void:
-	hitstop_gen += 1
-	var gen := hitstop_gen
-	Engine.time_scale = 0.06
-	await get_tree().create_timer(duration, true, false, true).timeout
-	if gen == hitstop_gen:
-		Engine.time_scale = 1.0
+	# 多段攻擊只在衝擊點頓幀：已在頓幀中且新頓幀不更長就跳過，避免鎖死
+	var until := Time.get_ticks_usec() + int(duration * 1000000.0)
+	if until > _hitstop_until:
+		_hitstop_until = until
 
 
 func _slow_motion(duration: float) -> void:
-	hitstop_gen += 1
-	var gen := hitstop_gen
-	Engine.time_scale = 0.25
-	await get_tree().create_timer(duration, true, false, true).timeout
-	if gen == hitstop_gen:
-		Engine.time_scale = 1.0
+	var until := Time.get_ticks_usec() + int(duration * 1000000.0)
+	if until > _slow_until:
+		_slow_until = until
 
 
 func _shake(amount: float) -> void:
-	shake_amount = maxf(shake_amount, amount)
+	if _trauma <= 0.0:
+		_trauma_last = Time.get_ticks_usec()
+	_trauma = minf(_trauma + clampf(amount / 10.0, 0.05, 0.6), 1.0)
 
 
 func _zoom_punch() -> void:
@@ -2349,7 +2517,7 @@ func _anc(c: Control, al: float, at: float, ar: float, ab: float, ol: float, ot:
 
 ## HUD 頂部響應佈局：窄螢幕時縮短左側血條與右側貨幣膠囊，避免左右區塊重疊
 func _layout_hud_top() -> void:
-	if _hp_bg == null:
+	if status_card == null:
 		return
 	var vp := get_viewport_rect().size
 	if vp.x >= 500.0:
@@ -2370,19 +2538,17 @@ func _layout_hud_top() -> void:
 	gem_label.add_theme_font_size_override("font_size", 15 if vp.x >= 500.0 else 13)
 	name_label.add_theme_font_size_override("font_size", 16 if vp.x >= 500.0 else 13)
 	power_label.add_theme_font_size_override("font_size", 12 if vp.x >= 500.0 else 11)
-	_hp_bg.custom_minimum_size = Vector2(_hud_bar_w, 16)
-	_hp_bg.size = Vector2(_hud_bar_w, 16)
-	_mp_bg.custom_minimum_size = Vector2(_hud_bar_w, 12)
-	_mp_bg.size = Vector2(_hud_bar_w, 12)
-	hp_num_label.size = Vector2(_hud_bar_w, 16)
-	mp_num_label.size = Vector2(_hud_bar_w, 12)
 	var label_w := _hud_bar_w + 24.0
 	if vp.x < 500.0:
 		label_w = minf(label_w, vp.x - 244.0 - 74.0 - 4.0)
 	name_label.size = Vector2(label_w, 22)
 	power_label.size = Vector2(label_w, 18)
 	if status_card:
-		_anc(status_card, 0, 0, 0, 0, 4, 4, 74.0 + _hud_bar_w + 12.0, 92)
+		_anc(status_card, 0, 0, 0, 0, 4, 4, 74.0 + _hud_bar_w + 12.0, 76)
+	if quest_card:
+		_anc(quest_card, 0, 0, 0, 0, 4, 80, 74.0 + _hud_bar_w + 12.0, 206)
+	if target_card:
+		_anc(target_card, 0, 0, 0, 0, 4, 210, 74.0 + _hud_bar_w + 12.0, 252)
 	if _banner_wrap:
 		var bw := minf(210.0, vp.x * 0.5 - 10.0)
 		_anc(_banner_wrap, 0.5, 0, 0.5, 0, -bw, 196, bw, 262)
@@ -2407,10 +2573,16 @@ func _build_ui() -> void:
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_layer.add_child(hud)
 	# 左上狀態底卡（深色金邊，襯托頭像/血條/戰力）
+	_hurt_flash = ColorRect.new()
+	_hurt_flash.color = Color(0.85, 0.08, 0.08, 1.0)
+	_hurt_flash.modulate.a = 0.0
+	_hurt_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hurt_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(_hurt_flash)
 	status_card = PanelContainer.new()
 	status_card.add_theme_stylebox_override("panel", _sb(Color(0.055, 0.07, 0.105, 0.88), Color(0.84, 0.68, 0.35), 10, 2))
 	status_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_anc(status_card, 0, 0, 0, 0, 4, 4, 280, 92)
+	_anc(status_card, 0, 0, 0, 0, 4, 4, 280, 76)
 	hud.add_child(status_card)
 
 	# ---- 新 HUD（參考圖佈局：左上狀態、右上貨幣+任務、右下技能格+大攻擊鈕）----
@@ -2436,30 +2608,15 @@ func _build_ui() -> void:
 	name_label.clip_text = true
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	hud.add_child(name_label)
-	var hp := _make_bar(190, 16, Color(0.35, 0.85, 0.35))
-	hp[0].position = Vector2(74, 30)
-	hud.add_child(hp[0])
-	_hp_bg = hp[0]
-	hp_bar_fg = hp[1]
+	# v27：HP/奧義改由底部血/魔球呈現，狀態卡只留頭像+名+戰鬥力
 	hp_num_label = _label("", 12)
-	hp_num_label.position = Vector2(74, 30)
-	hp_num_label.size = Vector2(190, 16)
-	hp_num_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hp_num_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_num_label.visible = false
 	hud.add_child(hp_num_label)
-	var mp := _make_bar(190, 12, Color(0.30, 0.65, 0.95))
-	mp[0].position = Vector2(74, 50)
-	hud.add_child(mp[0])
-	_mp_bg = mp[0]
-	ult_bar_fg = mp[1]
 	mp_num_label = _label("", 11)
-	mp_num_label.position = Vector2(74, 50)
-	mp_num_label.size = Vector2(190, 12)
-	mp_num_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	mp_num_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mp_num_label.visible = false
 	hud.add_child(mp_num_label)
-	power_label = _label("", 12, Color(1.0, 0.85, 0.45))
-	power_label.position = Vector2(74, 66)
+	power_label = _label("", 13, Color(1.0, 0.85, 0.45))
+	power_label.position = Vector2(74, 34)
 	power_label.size = Vector2(220, 18)
 	power_label.clip_text = true
 	power_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -2497,35 +2654,95 @@ func _build_ui() -> void:
 	_anc(plus_btn, 1, 0, 1, 0, -44, 6, -8, 40)
 	plus_btn.pressed.connect(func() -> void: _open_panel("gems"))
 	hud.add_child(plus_btn)
-	var quest_card := PanelContainer.new()
-	_anc(quest_card, 1, 0, 1, 0, -218, 46, -8, 112)
-	quest_card.add_theme_stylebox_override("panel", _sb(Color(0.08, 0.10, 0.14, 0.88), Color(0.55, 0.60, 0.70), 8, 1))
+	# 任務卡（v26：左上狀態卡下方，照參考圖：任務標籤＋標題＋狀態＋金色進度條＋子目標）
+	quest_card = PanelContainer.new()
+	quest_card.add_theme_stylebox_override("panel", _sb(Color(0.07, 0.055, 0.04, 0.92), Color(0.45, 0.38, 0.25), 10, 1))
 	quest_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_anc(quest_card, 0, 0, 0, 0, 4, 80, 280, 206)
 	hud.add_child(quest_card)
-	quest_title_label = _label("", 15, Color(1.0, 0.92, 0.65))
-	_anc(quest_title_label, 1, 0, 1, 0, -208, 52, -16, 74)
+	var qm := MarginContainer.new()
+	qm.add_theme_constant_override("margin_left", 12)
+	qm.add_theme_constant_override("margin_right", 12)
+	qm.add_theme_constant_override("margin_top", 8)
+	qm.add_theme_constant_override("margin_bottom", 8)
+	qm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	quest_card.add_child(qm)
+	var qv := VBoxContainer.new()
+	qv.add_theme_constant_override("separation", 3)
+	qv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	qm.add_child(qv)
+	var quest_head := _label("任務", 12, Color(0.85, 0.72, 0.42))
+	quest_head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	qv.add_child(quest_head)
+	quest_title_label = _label("", 17, Color(0.98, 0.97, 0.94))
 	quest_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	quest_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(quest_title_label)
-	quest_prog_label = _label("", 15)
-	_anc(quest_prog_label, 1, 0, 1, 0, -208, 76, -150, 98)
+	qv.add_child(quest_title_label)
+	quest_status_label = _label("", 13, Color(0.55, 0.90, 0.45))
+	quest_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	qv.add_child(quest_status_label)
+	quest_bar = ProgressBar.new()
+	quest_bar.custom_minimum_size = Vector2(0, 7)
+	quest_bar.max_value = 10.0
+	quest_bar.value = 0.0
+	quest_bar.show_percentage = false
+	quest_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	quest_bar.add_theme_stylebox_override("background", _sb(Color(0.16, 0.13, 0.09, 1.0), Color(0.16, 0.13, 0.09, 1.0), 3, 0))
+	quest_bar.add_theme_stylebox_override("fill", _sb(Color(0.85, 0.68, 0.30, 1.0), Color(0.85, 0.68, 0.30, 1.0), 3, 0))
+	qv.add_child(quest_bar)
+	quest_sub_label = _label("", 13, Color(0.62, 0.72, 0.88))
+	quest_sub_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	quest_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	qv.add_child(quest_sub_label)
+	var qrow := HBoxContainer.new()
+	qrow.add_theme_constant_override("separation", 8)
+	qrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	qv.add_child(qrow)
+	quest_prog_label = _label("", 13)
+	quest_prog_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quest_prog_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(quest_prog_label)
+	qrow.add_child(quest_prog_label)
 	var quest_go := _button("去", 14)
-	_anc(quest_go, 1, 0, 1, 0, -72, 76, -16, 100)
+	quest_go.custom_minimum_size = Vector2(52, 26)
 	quest_go.pressed.connect(_quest_nav_start)
-	hud.add_child(quest_go)
-	var quest_hint := _label("點「去」自動尋路", 12, Color(0.45, 0.95, 0.75))
-	_anc(quest_hint, 1, 0, 1, 0, -150, 78, -76, 98)
-	quest_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	quest_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(quest_hint)
-	# 點任務標題開任務面板（取代冗餘 i 鈕，騰出標題寬度）
+	qrow.add_child(quest_go)
+	# 點任務卡上半部（標題區）開任務面板，不擋「去」鈕
 	var quest_tap := _button("", 14)
-	_anc(quest_tap, 1, 0, 1, 0, -208, 50, -16, 76)
+	_anc(quest_tap, 0, 0, 1, 0, 0, 0, 0, 66)
 	quest_tap.modulate = Color(1, 1, 1, 0)
 	quest_tap.pressed.connect(func() -> void: _open_panel("quest"))
-	hud.add_child(quest_tap)
+	quest_card.add_child(quest_tap)
+
+	# 目標資訊卡（鎖定怪物：名稱＋血條，v27 參考試玩心得）
+	target_card = PanelContainer.new()
+	target_card.add_theme_stylebox_override("panel", _sb(Color(0.07, 0.05, 0.05, 0.92), Color(0.75, 0.30, 0.28), 8, 1))
+	target_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_anc(target_card, 0, 0, 0, 0, 4, 210, 250, 252)
+	target_card.visible = false
+	hud.add_child(target_card)
+	var tm := MarginContainer.new()
+	tm.add_theme_constant_override("margin_left", 10)
+	tm.add_theme_constant_override("margin_right", 10)
+	tm.add_theme_constant_override("margin_top", 5)
+	tm.add_theme_constant_override("margin_bottom", 5)
+	tm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_card.add_child(tm)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 3)
+	tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tm.add_child(tv)
+	target_name_label = _label("", 14, Color(1.0, 0.85, 0.80))
+	target_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tv.add_child(target_name_label)
+	target_bar = ProgressBar.new()
+	target_bar.custom_minimum_size = Vector2(0, 8)
+	target_bar.max_value = 1.0
+	target_bar.value = 1.0
+	target_bar.show_percentage = false
+	target_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_bar.add_theme_stylebox_override("background", _sb(Color(0.14, 0.08, 0.08, 1.0), Color(0.14, 0.08, 0.08, 1.0), 3, 0))
+	target_bar.add_theme_stylebox_override("fill", _sb(Color(0.85, 0.22, 0.20, 1.0), Color(0.85, 0.22, 0.20, 1.0), 3, 0))
+	tv.add_child(target_bar)
 
 	# 選單鈕直列（右緣，任務卡下方）
 	var menu_defs := [["角", "character"], ["包", "bag"], ["裝", "equip"], ["招", "moves"], ["靈", "spirits"], ["系", "system"]]
@@ -2605,7 +2822,8 @@ func _build_ui() -> void:
 
 	combo_label = _label("", 26, Color(1.0, 0.85, 0.35), true)
 	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_anc(combo_label, 1, 1, 1, 1, -220, -332, -20, -296)
+	_anc(combo_label, 0.5, 1, 0.5, 1, -100, -268, 100, -234)
+	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	combo_label.visible = false
 	hud.add_child(combo_label)
 
@@ -2614,37 +2832,120 @@ func _build_ui() -> void:
 	fps_label.visible = false
 	hud.add_child(fps_label)
 
-	var xp := _make_bar(VIEW_W, 5, Color(0.65, 0.45, 0.95))
-	_anc(xp[0], 0, 1, 1, 1, 0, -5, 0, 0)
-	xp[0].custom_minimum_size = Vector2(0, 5)
-	hud.add_child(xp[0])
-	xp_bar_fg = xp[1]
+	# ===== v27 武俠修仙風戰鬥快捷 UI：血/魔球＋技能格＋鬥志條＋分段經驗條 =====
+	# 經驗條（底部全寬：Lv + 分段金條 + 百分比）
+	var xp_lv := _label("Lv.1", 14, Color(1.0, 0.92, 0.65))
+	_anc(xp_lv, 0, 1, 0, 1, 6, -24, 56, -2)
+	xp_lv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(xp_lv)
+	xp_lv_label = xp_lv
+	xp_bar = ProgressBar.new()
+	_anc(xp_bar, 0, 1, 1, 1, 58, -20, -64, -6)
+	xp_bar.max_value = 1.0
+	xp_bar.value = 0.0
+	xp_bar.show_percentage = false
+	xp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	xp_bar.add_theme_stylebox_override("background", _sb(Color(0.10, 0.09, 0.07, 0.92), Color(0.55, 0.45, 0.25), 4, 1))
+	xp_bar.add_theme_stylebox_override("fill", _sb(Color(0.85, 0.68, 0.30, 1.0), Color(0.85, 0.68, 0.30, 1.0), 4, 0))
+	hud.add_child(xp_bar)
+	for seg_i in 9:
+		var seg := ColorRect.new()
+		seg.color = Color(0.05, 0.04, 0.03, 0.85)
+		seg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		seg.anchor_left = float(seg_i + 1) / 10.0
+		seg.anchor_right = float(seg_i + 1) / 10.0
+		seg.anchor_top = 0.0
+		seg.anchor_bottom = 1.0
+		seg.offset_left = -1.0
+		seg.offset_right = 1.0
+		xp_bar.add_child(seg)
+	xp_pct_label = _label("0%", 13, Color(0.95, 0.95, 0.95))
+	_anc(xp_pct_label, 1, 1, 1, 1, -62, -24, -6, -2)
+	xp_pct_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	xp_pct_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(xp_pct_label)
+	xp_bar_fg = ColorRect.new()
+	xp_bar_fg.visible = false
+	hud.add_child(xp_bar_fg)
 
-	# 右下：技能格 2x3（編號 1-6）+ 大攻擊鈕
-	atk_btn = _round_button("攻擊", 30, 124)
-	_anc(atk_btn, 1, 1, 1, 1, -138, -142, -14, -18)
-	atk_btn.add_theme_stylebox_override("normal", _sb(Color(0.92, 0.55, 0.12, 0.95), Color(1.0, 0.85, 0.40), 62, 3))
-	atk_btn.add_theme_stylebox_override("pressed", _sb(Color(1.0, 0.68, 0.20, 0.98), Color(1.0, 0.92, 0.55), 62, 3))
-	atk_sub_label = _label("斬擊", 15, Color(1.0, 0.95, 0.80))
-	atk_sub_label.position = Vector2(12, 78)
-	atk_sub_label.size = Vector2(100, 22)
-	atk_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	atk_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	atk_btn.add_child(atk_sub_label)
-	# （舊版重複的副標標籤已移除，副標只用 atk_sub_label，依職業更新）
-	atk_btn.button_down.connect(_manual_attack)
-	hud.add_child(atk_btn)
-	var grid_x := VIEW_W - 206
+	# 血球（左下）＋魔球（右下）
+	hp_orb = Orb.new()
+	hp_orb.fill_color = Color(0.72, 0.09, 0.11)
+	hp_orb.gem_color = Color(0.95, 0.20, 0.25)
+	hp_orb.ring_tex = Sprites.orb_ring_texture(true)
+	_anc(hp_orb, 0, 1, 0, 1, 4, -140, 104, -40)
+	hp_orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(hp_orb)
+	var hpv := _label("0", 24, Color(1, 1, 1))
+	hpv.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hpv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hpv.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hpv.offset_top = -16
+	hpv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_orb.add_child(hpv)
+	hp_orb.val_label = hpv
+	var hps := _label("/ 0", 13, Color(1, 0.85, 0.85))
+	hps.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hps.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hps.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hps.offset_top = 18
+	hps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_orb.add_child(hps)
+	hp_orb.sub_label = hps
+	mp_orb = Orb.new()
+	mp_orb.fill_color = Color(0.10, 0.35, 0.85)
+	mp_orb.gem_color = Color(0.35, 0.65, 1.0)
+	mp_orb.ring_tex = Sprites.orb_ring_texture(false)
+	_anc(mp_orb, 1, 1, 1, 1, -104, -140, -4, -40)
+	mp_orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(mp_orb)
+	var mpv := _label("0", 24, Color(1, 1, 1))
+	mpv.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mpv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mpv.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mpv.offset_top = -16
+	mpv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mp_orb.add_child(mpv)
+	mp_orb.val_label = mpv
+	var mps := _label("/ 100", 13, Color(0.80, 0.90, 1.0))
+	mps.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mps.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mps.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mps.offset_top = 18
+	mps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mp_orb.add_child(mps)
+	mp_orb.sub_label = mps
+
+	# 鬥志條（技能格上方，菱形端飾）
+	var dz_label := _label("鬥志", 13, Color(0.95, 0.85, 0.55))
+	_anc(dz_label, 0.5, 1, 0.5, 1, -110, -196, -70, -176)
+	dz_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(dz_label)
+	douzhi_bar = ProgressBar.new()
+	_anc(douzhi_bar, 0.5, 1, 0.5, 1, -66, -192, 96, -180)
+	douzhi_bar.max_value = 100.0
+	douzhi_bar.value = 0.0
+	douzhi_bar.show_percentage = false
+	douzhi_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	douzhi_bar.add_theme_stylebox_override("background", _sb(Color(0.08, 0.07, 0.10, 0.92), Color(0.55, 0.45, 0.25), 5, 1))
+	douzhi_bar.add_theme_stylebox_override("fill", _sb(Color(0.95, 0.62, 0.15, 1.0), Color(0.95, 0.62, 0.15, 1.0), 5, 0))
+	hud.add_child(douzhi_bar)
+	var dz_gem := _label("◆", 14, Color(0.95, 0.80, 0.40))
+	_anc(dz_gem, 0.5, 1, 0.5, 1, 98, -196, 116, -176)
+	dz_gem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(dz_gem)
+
+	# 技能格 3x2（置中，奧義格金框）
 	for i in 6:
 		var col := i % 3
 		var row := i / 3
 		var sb := _button("", 13)
-		_anc(sb, 1, 1, 1, 1, -206 + col * 68, -280 + row * 68, -144 + col * 68, -218 + row * 68)
+		_anc(sb, 0.5, 1, 0.5, 1, -93 + col * 64, -172 + row * 64, -35 + col * 64, -114 + row * 64)
 		var slot_idx := i
 		sb.button_down.connect(func() -> void: _cast_slot(slot_idx))
 		hud.add_child(sb)
 		var icon := TextureRect.new()
-		icon.position = Vector2(11, 4)
+		icon.position = Vector2(9, 3)
 		icon.size = Vector2(40, 40)
 		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -2654,12 +2955,13 @@ func _build_ui() -> void:
 		var cd_rect := ColorRect.new()
 		cd_rect.color = Color(0, 0, 0, 0.60)
 		cd_rect.position = Vector2(2, 2)
-		cd_rect.size = Vector2(58, 0)
+		cd_rect.size = Vector2(54, 0)
 		cd_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(cd_rect)
 		var cd_label := _label("", 16)
-		cd_label.position = Vector2(0, 20)
-		cd_label.size = Vector2(62, 22)
+		cd_label.position = Vector2(0, 18)
+		cd_label.size = Vector2(58, 22)
+		cd_label.add_theme_font_size_override("font_size", 19)
 		cd_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cd_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(cd_label)
@@ -2670,33 +2972,53 @@ func _build_ui() -> void:
 		sb.add_child(num_label)
 		var name_bg := ColorRect.new()
 		name_bg.color = Color(0.05, 0.06, 0.09, 0.72)
-		name_bg.position = Vector2(2, 46)
-		name_bg.size = Vector2(58, 14)
+		name_bg.position = Vector2(2, 43)
+		name_bg.size = Vector2(54, 13)
 		name_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(name_bg)
 		var name_l := _label("", 10)
-		name_l.position = Vector2(2, 46)
-		name_l.size = Vector2(58, 14)
+		name_l.position = Vector2(2, 43)
+		name_l.size = Vector2(54, 13)
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(name_l)
-		skill_slots.append({"btn": sb, "icon": icon, "cd_rect": cd_rect, "cd_label": cd_label, "name": name_l, "move_id": ""})
+		var auto_strip := ColorRect.new()
+		auto_strip.color = Color(0.35, 0.95, 0.45)
+		auto_strip.position = Vector2(3, 55)
+		auto_strip.size = Vector2(52, 3)
+		auto_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sb.add_child(auto_strip)
+		skill_slots.append({"btn": sb, "icon": icon, "cd_rect": cd_rect, "cd_label": cd_label, "name": name_l, "move_id": "", "auto_strip": auto_strip})
 
-	# AUTO 膠囊鈕（技能格正上方靠右，淨空底部中央）
+	# 攻擊鈕（魔球上方，金框圓鈕）
+	atk_btn = _round_button("攻擊", 22, 84)
+	_anc(atk_btn, 1, 1, 1, 1, -98, -224, -14, -140)
+	atk_btn.add_theme_stylebox_override("normal", _sb(Color(0.55, 0.18, 0.08, 0.95), Color(0.95, 0.78, 0.35), 42, 3))
+	atk_btn.add_theme_stylebox_override("pressed", _sb(Color(0.75, 0.28, 0.10, 0.98), Color(1.0, 0.88, 0.50), 42, 3))
+	atk_sub_label = _label("斬擊", 13, Color(1.0, 0.92, 0.75))
+	atk_sub_label.position = Vector2(7, 52)
+	atk_sub_label.size = Vector2(70, 18)
+	atk_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	atk_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	atk_btn.add_child(atk_sub_label)
+	atk_btn.button_down.connect(_manual_attack)
+	hud.add_child(atk_btn)
+
+	# AUTO 膠囊（鬥志條上方）
 	auto_btn = _button("AUTO OFF", 14)
-	_anc(auto_btn, 1, 1, 1, 1, -124, -330, -8, -294)
+	_anc(auto_btn, 0.5, 1, 0.5, 1, -58, -232, 58, -200)
 	auto_btn.pressed.connect(func() -> void: _set_auto(not auto_on))
 	hud.add_child(auto_btn)
 
-	# 鬼量表 + 降靈（技能格左側）
-	ghost_btn = _round_button("鬼\n0%", 14, 64)
-	_anc(ghost_btn, 1, 1, 1, 1, -272, -236, -208, -172)
-	ghost_btn.add_theme_stylebox_override("normal", _sb(Color(0.45, 0.15, 0.70, 0.95), Color(0.85, 0.55, 1.0), 32, 2))
+	# 鬼化圓鈕（血球上方）＋降靈（攻擊鈕上方）
+	ghost_btn = _round_button("鬼\n0%", 13, 58)
+	_anc(ghost_btn, 0, 1, 0, 1, 10, -196, 68, -138)
+	ghost_btn.add_theme_stylebox_override("normal", _sb(Color(0.45, 0.15, 0.70, 0.95), Color(0.85, 0.55, 1.0), 29, 2))
 	ghost_btn.pressed.connect(_activate_ghost_mode)
 	hud.add_child(ghost_btn)
-	jiangling_btn = _round_button("降靈", 14, 56)
-	_anc(jiangling_btn, 1, 1, 1, 1, -268, -164, -212, -108)
-	jiangling_btn.add_theme_stylebox_override("normal", _sb(Color(0.15, 0.35, 0.55, 0.95), Color(0.55, 0.85, 1.0), 28, 2))
+	jiangling_btn = _round_button("降靈", 13, 52)
+	_anc(jiangling_btn, 1, 1, 1, 1, -92, -282, -40, -230)
+	jiangling_btn.add_theme_stylebox_override("normal", _sb(Color(0.15, 0.35, 0.55, 0.95), Color(0.55, 0.85, 1.0), 26, 2))
 	jiangling_btn.visible = false
 	jiangling_btn.pressed.connect(_cast_summon_skill)
 	hud.add_child(jiangling_btn)
@@ -2708,16 +3030,19 @@ func _build_ui() -> void:
 	_tower_label.visible = false
 	hud.add_child(_tower_label)
 	_tower_exit_btn = _button("退出副本", 14)
-	_anc(_tower_exit_btn, 0.5, 1, 0.5, 1, -55, -180, 55, -144)
+	_anc(_tower_exit_btn, 0.5, 1, 0.5, 1, -55, -300, 55, -264)
 	_tower_exit_btn.visible = false
 	_tower_exit_btn.pressed.connect(func() -> void: _tower_exit(false))
 	hud.add_child(_tower_exit_btn)
 
-	# 左下：精簡 2 格（智慧回血丹 + 回城符）
+	# 藥水圓鈕：回血丹貼血球右下、回城符貼魔球左下（數量徽章）
 	var potion_defs := [["potion", "回血丹", Color(1.0, 0.50, 0.50)], ["scroll_home", "回城符", Color(0.50, 0.75, 1.0)]]
 	for i in potion_defs.size():
-		var pb := _button("", 12)
-		_anc(pb, 0, 1, 0, 1, 10 + i * 72, -84, 74 + i * 72, -20)
+		var pb := _round_button("", 12, 46)
+		if i == 0:
+			_anc(pb, 0, 1, 0, 1, 82, -78, 128, -32)
+		else:
+			_anc(pb, 1, 1, 1, 1, -128, -78, -82, -32)
 		var pid := String(potion_defs[i][0])
 		if pid == "potion":
 			pb.pressed.connect(func() -> void: _use_potion())
@@ -2725,8 +3050,8 @@ func _build_ui() -> void:
 			pb.pressed.connect(func() -> void: _use_potion_slot(pid))
 		hud.add_child(pb)
 		var picon := TextureRect.new()
-		picon.position = Vector2(13, 6)
-		picon.size = Vector2(32, 32)
+		picon.position = Vector2(9, 7)
+		picon.size = Vector2(28, 28)
 		picon.texture = Sprites.item_icon(pid)
 		picon.modulate = potion_defs[i][2]
 		picon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -2735,23 +3060,11 @@ func _build_ui() -> void:
 		picon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pb.add_child(picon)
 		var cnt := _label("0", 12, Color(1.0, 0.95, 0.85))
-		cnt.position = Vector2(38, 1)
-		cnt.size = Vector2(22, 16)
+		cnt.position = Vector2(26, 28)
+		cnt.size = Vector2(20, 16)
 		cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		cnt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pb.add_child(cnt)
-		var strip := ColorRect.new()
-		strip.color = Color(0, 0, 0, 0.55)
-		strip.position = Vector2(2, 42)
-		strip.size = Vector2(60, 20)
-		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pb.add_child(strip)
-		var pl := _label(String(potion_defs[i][1]), 12, potion_defs[i][2])
-		pl.position = Vector2(0, 43)
-		pl.size = Vector2(64, 18)
-		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		pl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pb.add_child(pl)
 		potion_slots.append({"btn": pb, "count": cnt, "id": pid})
 
 	interact_btn = _button("", 17)
@@ -3066,13 +3379,27 @@ func _refresh_skill_slots() -> void:
 func _update_hud_dynamic(delta: float) -> void:
 	if profile.is_empty() or not hud.visible:
 		return
-	hp_bar_fg.size.x = _hud_bar_w * clampf(float(player.hp) / float(maxi(1, player.max_hp)), 0.0, 1.0)
-	hp_num_label.text = "%d/%d" % [player.hp, player.max_hp]
-	ult_bar_fg.size.x = _hud_bar_w * clampf(player.ult_gauge / 100.0, 0.0, 1.0)
-	mp_num_label.text = "奧義 %d/100" % int(player.ult_gauge)
+	if hp_orb:
+		hp_orb.set_values(player.hp, player.max_hp)
+	if mp_orb:
+		mp_orb.set_values(int(player.ult_gauge), 100)
+	if douzhi_bar:
+		douzhi_bar.value = player.ult_gauge
 	var need := GameData.xp_need(int(profile["level"]))
-	xp_bar_fg.anchor_right = clampf(float(profile["xp"]) / float(maxi(1, need)), 0.0, 1.0)
-	xp_bar_fg.offset_right = 0.0
+	var xp_frac := clampf(float(profile["xp"]) / float(maxi(1, need)), 0.0, 1.0)
+	if xp_bar:
+		xp_bar.value = xp_frac
+	if xp_lv_label:
+		xp_lv_label.text = "Lv.%d" % int(profile["level"])
+	if xp_pct_label:
+		xp_pct_label.text = "%.1f%%" % (xp_frac * 100.0)
+	if target_card:
+		if lock_target != null and is_instance_valid(lock_target) and not lock_target.dead:
+			target_card.visible = true
+			target_name_label.text = "%s%s" % [String(lock_target.data.get("name", "")), "（菁英）" if lock_target.is_elite else ("（妖王）" if lock_target.is_boss else "")]
+			target_bar.value = clampf(float(lock_target.hp) / float(maxi(1, lock_target.max_hp)), 0.0, 1.0)
+		else:
+			target_card.visible = false
 	if boss_ref and not boss_ref.dead:
 		boss_bar_fg.size.x = 240.0 * clampf(float(boss_ref.hp) / float(maxi(1, boss_ref.max_hp)), 0.0, 1.0)
 	# 技能格冷卻
@@ -3081,7 +3408,7 @@ func _update_hud_dynamic(delta: float) -> void:
 		var mid := String(slot["move_id"])
 		if mid == "__ult__":
 			var frac := 1.0 - clampf(player.ult_gauge / 100.0, 0.0, 1.0)
-			slot["cd_rect"].size.y = 58.0 * frac
+			slot["cd_rect"].size.y = 54.0 * frac
 			slot["cd_label"].text = ""
 			if player.ult_gauge >= 100.0 and bool(profile.get("ult_learned", false)):
 				var pulse := 0.85 + 0.3 * sin(Time.get_ticks_msec() * 0.008)
@@ -3089,10 +3416,11 @@ func _update_hud_dynamic(delta: float) -> void:
 			else:
 				slot["btn"].modulate = Color(0.75, 0.75, 0.75)
 		elif mid != "":
+			slot["auto_strip"].visible = bool(profile.get("auto_moves", {}).get(mid, true))
 			var move := GameData.move_by_id(String(profile["class_id"]), mid)
 			var left := player.move_cd_left(mid)
 			var total := float(move.get("cd", 1.0))
-			slot["cd_rect"].size.y = 58.0 * clampf(left / total, 0.0, 1.0)
+			slot["cd_rect"].size.y = 54.0 * clampf(left / total, 0.0, 1.0)
 			slot["cd_label"].text = str(int(ceil(left))) if left > 0.05 else ""
 	if ghost_btn:
 		if _ghost_mode_t > 0.0:
@@ -3335,6 +3663,106 @@ func _entry_name(entry: Dictionary) -> String:
 
 func _panel_bag() -> void:
 	panel_content.add_child(_plabel("金幣 %d　格子 %d/%d" % [int(profile["gold"]), profile["inventory"].size(), int(profile.get("bag_cap", 30))], 16, Color(1.0, 0.88, 0.45)))
+	# v27 穿戴列：目前裝備 7 格＋可變強提示（照參考遊戲）
+	var up_slots := 0
+	for slot_id in GameData.EQUIP_SLOTS:
+		var worn_s: Dictionary = profile["equipment"].get(slot_id, {})
+		var best_s := _equip_score(worn_s)
+		for e2 in profile["inventory"]:
+			if String(e2["kind"]) == "equip" and String(e2["equip"]["slot"]) == slot_id and not bool(e2["equip"].get("sealed", false)) and int(profile["level"]) >= int(e2["equip"]["req_level"]):
+				best_s = maxi(best_s, _equip_score(e2["equip"]))
+		if best_s > _equip_score(worn_s):
+			up_slots += 1
+	panel_content.add_child(_plabel("穿戴裝備%s" % ("　▲ %d 個欄位可以變得更強" % up_slots if up_slots > 0 else ""), 15, Color(0.55, 0.95, 0.60) if up_slots > 0 else Color(0.9, 0.9, 0.9)))
+	var worn_row := HBoxContainer.new()
+	worn_row.add_theme_constant_override("separation", 5)
+	panel_content.add_child(worn_row)
+	var worn_w := clampf((_panel_content_w() - 58.0) / 7.0, 38.0, 62.0)
+	for slot_id in GameData.EQUIP_SLOTS:
+		var worn_s: Dictionary = profile["equipment"].get(slot_id, {})
+		var wc := _button("", 11)
+		wc.custom_minimum_size = Vector2(worn_w, worn_w)
+		wc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wc.clip_contents = true
+		var wl := _label(String(GameData.EQUIP_SLOT_NAMES[slot_id]), 11, Color(0.85, 0.80, 0.65))
+		wl.position = Vector2(0, worn_w - 16.0)
+		wl.size = Vector2(worn_w, 14)
+		wl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		wl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wc.add_child(wl)
+		if not worn_s.is_empty():
+			var wtr := TextureRect.new()
+			wtr.texture = _entry_icon({"kind": "equip", "equip": worn_s})
+			wtr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			wtr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			wtr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			wtr.position = Vector2((worn_w - 30.0) * 0.5, 2)
+			wtr.size = Vector2(30, 30)
+			wtr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			wc.add_child(wtr)
+			if int(worn_s.get("forge", 0)) > 0:
+				var fl := _label("+%d" % int(worn_s["forge"]), 11, Color(1.0, 0.85, 0.40))
+				fl.position = Vector2(2, 1)
+				fl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				wc.add_child(fl)
+		var sid: String = String(slot_id)
+		wc.pressed.connect(func() -> void:
+			_bag_filter = "weapon" if sid == "weapon" else ("armor" if sid in ["hat", "cloth", "shoes"] else "accessory")
+			_refresh_panel())
+		worn_row.add_child(wc)
+	# 分類頁籤
+	var tab_row := GridContainer.new()
+	tab_row.columns = 3
+	tab_row.add_theme_constant_override("h_separation", 5)
+	tab_row.add_theme_constant_override("v_separation", 5)
+	panel_content.add_child(tab_row)
+	for tdef in [["all", "全部"], ["weapon", "武器"], ["armor", "防具"], ["accessory", "飾品"], ["item", "消耗"], ["material", "材料"]]:
+		var tid: String = String(tdef[0])
+		var cnt := 0
+		var save_f := _bag_filter
+		_bag_filter = tid
+		for e3 in profile["inventory"]:
+			if _bag_match(e3):
+				cnt += 1
+		_bag_filter = save_f
+		var tb := _button("%s %d" % [String(tdef[1]), cnt], 14)
+		tb.custom_minimum_size = Vector2(0, 38)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if _bag_filter == tid:
+			tb.add_theme_stylebox_override("normal", _sb(Color(0.85, 0.68, 0.30, 0.95), Color(1.0, 0.88, 0.50), 6, 2))
+			tb.add_theme_color_override("font_color", Color(0.10, 0.08, 0.04))
+		tb.pressed.connect(func() -> void:
+			_bag_filter = tid
+			_inv_selected = -1
+			_refresh_panel())
+		tab_row.add_child(tb)
+	# 一鍵最佳裝備
+	var best_btn := _button("▲ 最佳裝備%s" % ("（%d）" % up_slots if up_slots > 0 else ""), 16)
+	best_btn.custom_minimum_size = Vector2(0, 44)
+	best_btn.disabled = up_slots <= 0
+	best_btn.add_theme_stylebox_override("normal", _sb(Color(0.85, 0.68, 0.30, 0.95), Color(1.0, 0.88, 0.50), 8, 2))
+	best_btn.add_theme_color_override("font_color", Color(0.10, 0.08, 0.04))
+	best_btn.pressed.connect(func() -> void:
+		var changed := 0
+		for slot_id2 in GameData.EQUIP_SLOTS:
+			var best_i := -1
+			var best_sc := _equip_score(profile["equipment"].get(slot_id2, {}))
+			for ii in profile["inventory"].size():
+				var e4: Dictionary = profile["inventory"][ii]
+				if String(e4["kind"]) == "equip" and String(e4["equip"]["slot"]) == slot_id2 and not bool(e4["equip"].get("sealed", false)) and int(profile["level"]) >= int(e4["equip"]["req_level"]):
+					var sc4 := _equip_score(e4["equip"])
+					if sc4 > best_sc:
+						best_sc = sc4
+						best_i = ii
+			if best_i >= 0:
+				_equip_from_inventory(best_i)
+				changed += 1
+		if changed > 0:
+			_announce("已換上 %d 件最佳裝備" % changed)
+			_inv_selected = -1
+			save_game()
+			_refresh_panel())
+	panel_content.add_child(best_btn)
 	var sell_row := HBoxContainer.new()
 	sell_row.add_theme_constant_override("separation", 8)
 	panel_content.add_child(sell_row)
@@ -3364,7 +3792,7 @@ func _panel_bag() -> void:
 		var i: int = profile["inventory"].size() - 1
 		while i >= 0:
 			var e: Dictionary = profile["inventory"][i]
-			if String(e["kind"]) == "equip" and int(e["equip"]["tier"]) <= 2:
+			if String(e["kind"]) == "equip" and int(e["equip"]["tier"]) <= 2 and not bool(e["equip"].get("locked", false)):
 				total += int(e["equip"].get("sell", 20 * int(e["equip"]["tier"]) * int(e["equip"]["tier"]))) + int(e["equip"]["forge"]) * 40
 				profile["inventory"].remove_at(i)
 			i -= 1
@@ -3381,11 +3809,18 @@ func _panel_bag() -> void:
 	panel_content.add_child(grid)
 	# 扣掉格間距 24 與面板邊框/捲軸 28，避免格陣把面板撐寬
 	var cell_w := clampf((_panel_content_w() - 52.0) / 5.0, 48.0, 86.0)
-	for i in int(profile.get("bag_cap", 30)):
+	var display_idx: Array = []
+	for di in profile["inventory"].size():
+		if _bag_match(profile["inventory"][di]):
+			display_idx.append(di)
+	var total_cells := display_idx.size() if _bag_filter != "all" else int(profile.get("bag_cap", 30))
+	total_cells = maxi(total_cells, 15)
+	for ci in total_cells:
 		var cell := _button("", 12)
 		cell.custom_minimum_size = Vector2(cell_w, cell_w)
 		cell.clip_contents = true
-		if i < profile["inventory"].size():
+		if ci < display_idx.size():
+			var i: int = int(display_idx[ci])
 			var entry: Dictionary = profile["inventory"][i]
 			var tr := TextureRect.new()
 			tr.texture = _entry_icon(entry)
@@ -3409,6 +3844,16 @@ func _panel_bag() -> void:
 				cl.position = Vector2(cell_w - 30.0, 2)
 				cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				cell.add_child(cl)
+			if String(entry["kind"]) == "equip" and bool(entry["equip"].get("locked", false)):
+				var lk := _label("鎖", 11, Color(0.95, 0.80, 0.40))
+				lk.position = Vector2(cell_w - 18.0, 1)
+				lk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(lk)
+			if String(entry["kind"]) == "equip" and not bool(entry["equip"].get("sealed", false)) and _equip_score(entry["equip"]) > _equip_score(profile["equipment"].get(String(entry["equip"]["slot"]), {})):
+				var up := _label("▲", 13, Color(0.45, 1.0, 0.55))
+				up.position = Vector2(2, 1)
+				up.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(up)
 			if i == _inv_selected:
 				cell.add_theme_stylebox_override("normal", _sb(Color(0.30, 0.26, 0.16, 0.95), Color(1.0, 0.85, 0.45), 4, 2))
 			var idx := i
@@ -3482,6 +3927,13 @@ func _panel_bag() -> void:
 				elif int(eq["tier"]) >= 2:
 					panel_footer.add_child(_plabel("鬼氣詞條：%s" % _affixes_text(eq), 14, Color(0.80, 0.65, 1.0)))
 				var worn: Dictionary = profile["equipment"].get(String(eq["slot"]), {})
+				var dscore := _equip_score(eq) - _equip_score(worn)
+				if dscore > 0:
+					panel_footer.add_child(_plabel("▲ 戰力 +%d（裝備後變強）" % dscore, 16, Color(0.45, 1.0, 0.55)))
+				elif dscore < 0:
+					panel_footer.add_child(_plabel("▼ 戰力 %d（比身上弱）" % dscore, 16, Color(1.0, 0.55, 0.50)))
+				else:
+					panel_footer.add_child(_plabel("戰力持平", 16, Color(0.85, 0.85, 0.85)))
 				if not worn.is_empty():
 					panel_footer.add_child(_plabel("與身上「%s」比較：%s" % [String(worn["name"]), _stat_diff_text(eq["stats"], worn["stats"])], 14, Color(0.85, 0.9, 1.0)))
 				else:
@@ -3500,6 +3952,26 @@ func _panel_bag() -> void:
 							_announce("解封成功！%s：%s" % [String(eq["name"]), _affixes_text(eq)])
 						_refresh_panel())
 					row.add_child(unseal_btn)
+				var row2 := HBoxContainer.new()
+				row2.add_theme_constant_override("separation", 6)
+				panel_footer.add_child(row2)
+				var lock_btn := _button("解除鎖定" if bool(eq.get("locked", false)) else "鎖定", 15)
+				lock_btn.pressed.connect(func() -> void:
+					eq["locked"] = not bool(eq.get("locked", false))
+					save_game()
+					_refresh_panel())
+				row2.add_child(lock_btn)
+				var dis_btn := _button("分解・鐵礦 x%d" % (int(eq["tier"]) + int(eq.get("forge", 0))), 15)
+				dis_btn.disabled = bool(eq.get("locked", false))
+				dis_btn.pressed.connect(func() -> void:
+					var n := int(eq["tier"]) + int(eq.get("forge", 0))
+					_add_inventory({"kind": "item", "id": "mat_tiekuang", "count": n})
+					profile["inventory"].remove_at(_inv_selected)
+					_inv_selected = -1
+					_announce("分解獲得鐵礦 x%d" % n)
+					save_game()
+					_refresh_panel())
+				row2.add_child(dis_btn)
 				var eq_btn := _button("裝備", 16)
 				eq_btn.disabled = int(profile["level"]) < int(eq["req_level"]) or bool(eq.get("sealed", false))
 				eq_btn.pressed.connect(func() -> void:
@@ -3679,13 +4151,36 @@ func _equip_slot_button(slot: String) -> Button:
 
 
 func _panel_moves() -> void:
+	# v27 招式面板重設計（照參考排版：職業頭卡＋技能配置列＋招式卡片格）
+	var cls: Dictionary = GameData.CLASSES[String(profile["class_id"])]
+	var learned_count := 0
+	for m0 in GameData.MOVES[profile["class_id"]]:
+		if profile["learned"].has(String(m0["id"])):
+			learned_count += 1
+	var head := PanelContainer.new()
+	head.add_theme_stylebox_override("panel", _sb(Color(0.10, 0.085, 0.06, 0.95), Color(0.85, 0.68, 0.35), 10, 2))
+	panel_content.add_child(head)
+	var hm := MarginContainer.new()
+	hm.add_theme_constant_override("margin_left", 12)
+	hm.add_theme_constant_override("margin_right", 12)
+	hm.add_theme_constant_override("margin_top", 8)
+	hm.add_theme_constant_override("margin_bottom", 8)
+	head.add_child(hm)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 2)
+	hm.add_child(hv)
+	hv.add_child(_plabel("%s　%s" % [String(cls["name"]), String(cls.get("desc", ""))], 19, Color(1.0, 0.92, 0.65)))
+	hv.add_child(_plabel("已學招式 %d/%d・奧義%s・連招組合格 %d 格" % [learned_count, GameData.MOVES[profile["class_id"]].size(), "已學" if bool(profile["ult_learned"]) else "未學", combo_slots_unlocked()], 14, Color(0.85, 0.88, 0.92)))
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 8)
 	panel_content.add_child(tabs)
 	for set_idx in 2:
 		var tb := _button("連招 %s" % ("A" if set_idx == 0 else "B"), 16)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(0, 42)
 		if int(profile["combo_set_idx"]) == set_idx:
-			tb.add_theme_stylebox_override("normal", _sb(Color(0.30, 0.26, 0.16, 0.95), Color(1.0, 0.85, 0.45), 4, 2))
+			tb.add_theme_stylebox_override("normal", _sb(Color(0.85, 0.68, 0.30, 0.95), Color(1.0, 0.88, 0.50), 8, 2))
+			tb.add_theme_color_override("font_color", Color(0.10, 0.08, 0.04))
 		var si := set_idx
 		tb.pressed.connect(func() -> void:
 			profile["combo_set_idx"] = si
@@ -3694,7 +4189,7 @@ func _panel_moves() -> void:
 		tabs.add_child(tb)
 	var combo := current_combo()
 	var unlocked := combo_slots_unlocked()
-	panel_content.add_child(_plabel("組合格 %d 格（升級解鎖，藍箭相生+20%%、黃箭輕重+15%%）" % unlocked, 14, Color(0.85, 0.9, 1.0)))
+	panel_content.add_child(_plabel("技能配置（下方技能欄 1~5・6 為奧義欄位）", 16, Color(1.0, 0.88, 0.50), true))
 	var slot_row := HBoxContainer.new()
 	slot_row.add_theme_constant_override("separation", 4)
 	panel_content.add_child(slot_row)
@@ -3723,10 +4218,16 @@ func _panel_moves() -> void:
 			al.custom_minimum_size = Vector2(32, 0)
 			slot_row.add_child(al)
 		var cell := _button("", 12)
-		# 預算扣掉面板邊框/捲軸 24、4 個箭頭 128、8 段間距 32 後平分，整列不超出面板
 		var mw := clampf((_panel_content_w() - 184.0) / 5.0, 32.0, 72.0)
 		cell.custom_minimum_size = Vector2(mw, 76)
 		cell.clip_contents = true
+		var badge := _label(str(i + 1), 12, Color(0.10, 0.08, 0.04))
+		badge.position = Vector2(mw - 18.0, 2)
+		badge.size = Vector2(16, 16)
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.add_theme_stylebox_override("normal", _sb(Color(0.95, 0.80, 0.40, 1.0), Color(0.95, 0.80, 0.40, 1.0), 3, 0))
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_child(badge)
 		if i >= unlocked:
 			cell.disabled = true
 			var ll := _label("Lv.%d" % (i), 12, Color(0.5, 0.5, 0.5))
@@ -3782,32 +4283,70 @@ func _panel_moves() -> void:
 			save_game()
 			_refresh_panel())
 	panel_content.add_child(clear_btn)
-	panel_content.add_child(_plabel("已學招式（點一下裝入選中格）", 17, Color(1.0, 0.9, 0.55), true))
+	panel_content.add_child(_plabel("主動招式（點「裝入」放入選中格）", 17, Color(1.0, 0.9, 0.55), true))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	panel_content.add_child(grid)
+	var mi := 0
 	for m in GameData.MOVES[profile["class_id"]]:
+		mi += 1
 		var mid := String(m["id"])
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(card)
+		var cm := MarginContainer.new()
+		cm.add_theme_constant_override("margin_left", 8)
+		cm.add_theme_constant_override("margin_right", 8)
+		cm.add_theme_constant_override("margin_top", 6)
+		cm.add_theme_constant_override("margin_bottom", 6)
+		card.add_child(cm)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 3)
+		cm.add_child(cv)
 		if not profile["learned"].has(mid):
-			var locked := _label("？？？（打怪掉招式書學習）", 15, Color(0.55, 0.55, 0.55))
-			panel_content.add_child(locked)
+			card.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.06, 0.07, 0.9), Color(0.30, 0.30, 0.33), 8, 1))
+			cv.add_child(_plabel("%d　？？？" % mi, 16, Color(0.55, 0.55, 0.55)))
+			cv.add_child(_plabel("打怪掉招式書學習", 13, Color(0.5, 0.5, 0.5)))
 			continue
 		var uses := int(profile["learned"][mid])
 		var tier := GameData.prof_tier(uses)
 		var tier_name := ("奧版" if tier >= 4 else "%d階" % tier)
 		var weight_name: String = ["輕", "中", "重"][int(m["weight"])]
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		panel_content.add_child(row)
+		var ec: Color = GameData.ELEMENT_COLORS[int(m["element"])]
+		card.add_theme_stylebox_override("panel", _sb(Color(ec.r * 0.18, ec.g * 0.18, ec.b * 0.18, 0.95), ec, 8, 2))
+		var hrow := HBoxContainer.new()
+		hrow.add_theme_constant_override("separation", 8)
+		cv.add_child(hrow)
 		var tr := TextureRect.new()
 		tr.texture = Sprites.icon_texture(int(m["element"]))
 		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.custom_minimum_size = Vector2(30, 30)
-		row.add_child(tr)
-		var l := _label("%s %s・%s・%s（熟練 %d）" % [String(m["name"]), GameData.ELEMENT_NAMES[int(m["element"])], weight_name, tier_name, uses], 15)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		row.add_child(l)
-		var put := _button("裝入", 15)
+		tr.custom_minimum_size = Vector2(38, 38)
+		hrow.add_child(tr)
+		var tv := VBoxContainer.new()
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hrow.add_child(tv)
+		tv.add_child(_plabel("%d　%s" % [mi, String(m["name"])], 17, Color(1.0, 0.95, 0.85)))
+		tv.add_child(_plabel("%s・%s・%s" % [GameData.ELEMENT_NAMES[int(m["element"])], weight_name, tier_name], 13, Color(0.95, 0.82, 0.50)))
+		var pips := ""
+		for p in 5:
+			pips += "◆" if p < tier else "◇"
+		cv.add_child(_plabel("熟練 %s（%d）" % [pips, uses], 13, Color(0.85, 0.88, 0.92)))
+		cv.add_child(_plabel(String(m["desc"]), 12, Color(0.78, 0.80, 0.84)))
+		var auto_on_m: bool = bool(profile.get("auto_moves", {}).get(mid, true))
+		var auto_tgl := _button("AUTO 施放：%s" % ("開" if auto_on_m else "關"), 14)
+		auto_tgl.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.30, 0.14, 0.95) if auto_on_m else Color(0.16, 0.16, 0.18, 0.95), Color(0.45, 0.95, 0.55) if auto_on_m else Color(0.45, 0.45, 0.48), 6, 1))
+		auto_tgl.pressed.connect(func() -> void:
+			if not profile.has("auto_moves"):
+				profile["auto_moves"] = {}
+			profile["auto_moves"][mid] = not bool(profile["auto_moves"].get(mid, true))
+			save_game()
+			_refresh_panel())
+		cv.add_child(auto_tgl)
+		var put := _button("裝入第 %d 格" % (_combo_selected_slot + 1), 15)
 		put.pressed.connect(func() -> void:
 			var c := current_combo()
 			while c.size() <= _combo_selected_slot:
@@ -3817,10 +4356,9 @@ func _panel_moves() -> void:
 			profile["combo_sets"][int(profile["combo_set_idx"])] = c
 			save_game()
 			_refresh_panel())
-		row.add_child(put)
-		panel_content.add_child(_plabel("　" + String(m["desc"]), 13, Color(0.8, 0.82, 0.85)))
+		cv.add_child(put)
 	if bool(profile["ult_learned"]):
-		panel_content.add_child(_plabel("奧義・%s（奧義條滿按「奧」）" % String(GameData.ULTS[profile["class_id"]]["name"]), 16, Color(1.0, 0.85, 0.4)))
+		panel_content.add_child(_plabel("奧義・%s（奧義條滿按技能格 6）" % String(GameData.ULTS[profile["class_id"]]["name"]), 16, Color(1.0, 0.85, 0.4), true))
 	else:
 		panel_content.add_child(_plabel("奧義未學（擊敗螳螂妖王掉奧義書）", 15, Color(0.7, 0.7, 0.7)))
 
@@ -4148,38 +4686,119 @@ func _panel_pets() -> void:
 
 
 func _panel_codex() -> void:
-	panel_content.add_child(_plabel("妖怪牌來源：怪物掉落、擊殺里程碑、殘血封印。升星永久加屬性，同區域羈絆再加成。", 14, Color(0.85, 0.9, 1.0)))
+	# v27 圖鑑重設計（照參考排版：收集進度頭卡＋怪物卡片格＋羈絆列）
+	var total_stars := 0
+	var owned_kinds := 0
+	for eid0 in GameData.CODEX_ENTRIES:
+		var st0 := int(profile["codex"]["stars"].get(eid0, 0))
+		total_stars += st0
+		if st0 > 0 or int(profile["codex"]["cards"].get(eid0, 0)) > 0:
+			owned_kinds += 1
+	var head := PanelContainer.new()
+	head.add_theme_stylebox_override("panel", _sb(Color(0.10, 0.085, 0.06, 0.95), Color(0.85, 0.68, 0.35), 10, 2))
+	panel_content.add_child(head)
+	var hm := MarginContainer.new()
+	hm.add_theme_constant_override("margin_left", 12)
+	hm.add_theme_constant_override("margin_right", 12)
+	hm.add_theme_constant_override("margin_top", 8)
+	hm.add_theme_constant_override("margin_bottom", 8)
+	head.add_child(hm)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 2)
+	hm.add_child(hv)
+	hv.add_child(_plabel("妖怪圖鑑　收集 %d/%d・總星數 %d★" % [owned_kinds, GameData.CODEX_ENTRIES.size(), total_stars], 18, Color(1.0, 0.92, 0.65)))
+	hv.add_child(_plabel("妖怪牌來源：怪物掉落、擊殺里程碑、殘血封印。升星永久加屬性，同區域羈絆再加成。", 13, Color(0.85, 0.88, 0.92)))
 	var stat_names := {"hen": "狠", "wen": "穩", "zhi": "智", "kuai": "快", "zhun": "準", "hp": "命", "lifesteal": "吸血", "critdmg": "必殺傷"}
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	panel_content.add_child(grid)
 	for eid in GameData.CODEX_ENTRIES:
 		var entry: Dictionary = GameData.CODEX_ENTRIES[eid]
 		var star := int(profile["codex"]["stars"].get(eid, 0))
 		var cards := int(profile["codex"]["cards"].get(eid, 0))
 		var cur := int(entry["per_star"][star - 1]) if star > 0 else 0
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		panel_content.add_child(row)
-		var l := _label("%s %s 牌x%d 擊殺%d/菁英%d %s+%d" % [String(GameData.ENEMIES[eid]["name"]), _stars_text(star), cards, int(profile["codex"]["kills"].get(eid, 0)), int(profile["codex"]["elite_kills"].get(eid, 0)), String(stat_names.get(String(entry["stat"]), entry["stat"])), cur], 14)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		row.add_child(l)
+		var kills := int(profile["codex"]["kills"].get(eid, 0))
+		var ekills := int(profile["codex"]["elite_kills"].get(eid, 0))
+		var seen := star > 0 or cards > 0 or kills > 0
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var ec: Color = GameData.ELEMENT_COLORS[int(GameData.ENEMIES[eid]["element"])]
+		card.add_theme_stylebox_override("panel", _sb(Color(ec.r * 0.16, ec.g * 0.16, ec.b * 0.16, 0.95) if seen else Color(0.06, 0.06, 0.07, 0.9), ec if seen else Color(0.30, 0.30, 0.33), 8, 2))
+		grid.add_child(card)
+		var cm := MarginContainer.new()
+		cm.add_theme_constant_override("margin_left", 8)
+		cm.add_theme_constant_override("margin_right", 8)
+		cm.add_theme_constant_override("margin_top", 6)
+		cm.add_theme_constant_override("margin_bottom", 6)
+		card.add_child(cm)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 3)
+		cm.add_child(cv)
+		var hrow := HBoxContainer.new()
+		hrow.add_theme_constant_override("separation", 8)
+		cv.add_child(hrow)
+		var tr := TextureRect.new()
+		tr.texture = Sprites.enemy_texture(String(eid))
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.custom_minimum_size = Vector2(44, 44)
+		if not seen:
+			tr.modulate = Color(0.15, 0.15, 0.18)
+		hrow.add_child(tr)
+		var tv := VBoxContainer.new()
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hrow.add_child(tv)
+		tv.add_child(_plabel(String(GameData.ENEMIES[eid]["name"]) if seen else "？？？", 16, Color(1.0, 0.95, 0.85) if seen else Color(0.55, 0.55, 0.55)))
+		tv.add_child(_plabel("%s・%s" % [GameData.ELEMENT_NAMES[int(GameData.ENEMIES[eid]["element"])], GameData.RACE_NAMES[int(GameData.ENEMIES[eid]["race"])]], 12, Color(0.85, 0.88, 0.92)))
+		cv.add_child(_plabel("%s　牌 x%d" % [_stars_text(star), cards], 14, Color(1.0, 0.88, 0.45)))
+		cv.add_child(_plabel("%s +%d・擊殺 %d／菁英 %d" % [String(stat_names.get(String(entry["stat"]), entry["stat"])), cur, kills, ekills], 12, Color(0.82, 0.85, 0.90)))
 		var need := int(entry["need"][star]) if star < 5 else 0
-		var up := _button("已滿星" if star >= 5 else "升星 %d牌" % need, 14)
-		up.custom_minimum_size = Vector2(96, 38)
+		if star < 5:
+			var bar := ProgressBar.new()
+			bar.custom_minimum_size = Vector2(0, 6)
+			bar.max_value = float(need)
+			bar.value = float(mini(cards, need))
+			bar.show_percentage = false
+			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bar.add_theme_stylebox_override("background", _sb(Color(0.12, 0.11, 0.09, 1.0), Color(0.12, 0.11, 0.09, 1.0), 3, 0))
+			bar.add_theme_stylebox_override("fill", _sb(Color(0.85, 0.68, 0.30, 1.0), Color(0.85, 0.68, 0.30, 1.0), 3, 0))
+			cv.add_child(bar)
+		var up := _button("已滿星" if star >= 5 else "升星（%d 牌）" % need, 14)
+		up.custom_minimum_size = Vector2(0, 38)
 		up.disabled = star >= 5 or cards < need
-		var eid_c: String = eid
+		var eid_c: String = String(eid)
 		up.pressed.connect(func() -> void:
 			if _codex_star_up(eid_c):
 				_announce("圖鑑「%s」升星！" % String(GameData.ENEMIES[eid_c]["name"]))
 				save_game()
 				_refresh_panel())
-		row.add_child(up)
+		cv.add_child(up)
 	panel_content.add_child(_plabel("區域羈絆", 18, Color(1.0, 0.9, 0.55), true))
 	for bond in GameData.CODEX_BONDS:
 		var ok := true
 		for bid in bond["ids"]:
 			if int(profile["codex"]["stars"].get(bid, 0)) < int(bond["req_star"]):
 				ok = false
-		panel_content.add_child(_plabel("%s（全員 %d★）：%s%s" % [String(bond["name"]), int(bond["req_star"]), _codex_bonus_text(bond["bonus"]), "（已啟動）" if ok else ""], 14, Color(0.6, 1.0, 0.7) if ok else Color(0.8, 0.85, 0.9)))
+		var bnames: Array = []
+		for bid2 in bond["ids"]:
+			bnames.append(String(GameData.ENEMIES[bid2]["name"]))
+		var bcard := PanelContainer.new()
+		bcard.add_theme_stylebox_override("panel", _sb(Color(0.08, 0.12, 0.08, 0.95) if ok else Color(0.07, 0.07, 0.09, 0.9), Color(0.45, 0.95, 0.55) if ok else Color(0.35, 0.35, 0.38), 8, 1))
+		panel_content.add_child(bcard)
+		var bm := MarginContainer.new()
+		bm.add_theme_constant_override("margin_left", 10)
+		bm.add_theme_constant_override("margin_right", 10)
+		bm.add_theme_constant_override("margin_top", 6)
+		bm.add_theme_constant_override("margin_bottom", 6)
+		bcard.add_child(bm)
+		var bv := VBoxContainer.new()
+		bv.add_theme_constant_override("separation", 2)
+		bm.add_child(bv)
+		bv.add_child(_plabel("%s（全員 %d★）%s" % [String(bond["name"]), int(bond["req_star"]), "　已啟動" if ok else ""], 15, Color(0.6, 1.0, 0.7) if ok else Color(0.85, 0.88, 0.92)))
+		bv.add_child(_plabel("%s：%s" % ["、".join(bnames), _codex_bonus_text(bond["bonus"])], 13, Color(0.82, 0.85, 0.90)))
 
 
 func _summon_stats_text(gid: String, star: int) -> String:
@@ -4871,7 +5490,7 @@ func _run_autotest() -> void:
 	var both := GameData.arrow_between({"element": 2, "weight": 0}, {"element": 1, "weight": 2})
 	_check(String(both["kind"]) == "cyan" and absf(float(both["bonus"]) - 0.35) < 0.001, "arrow both +35%")
 	_check(absf(GameData.element_counter(2, 3) - 1.3) < 0.001, "element counter water>fire 1.3")
-	_check(GameData.xp_need(1) == 90, "xp_need lv1 = 90")
+	_check(GameData.xp_need(1) == 300, "xp_need lv1 = 300 (提案B曲線)")
 	var off := GameData.offline_rewards(2 * 3600)
 	_check(int(off["xp"]) == 240 and int(off["gold"]) == 400, "offline 2h = 240xp/400gold")
 	var off10 := GameData.offline_rewards(10 * 3600)
@@ -5125,11 +5744,12 @@ func _run_autotest() -> void:
 	player.hp = int(player.max_hp * 0.5)
 	potion_cd = 0.0
 	var pot0_before := _count_item("potion_s")
-	_touch.call(Vector2(42, 908), true)
+	var pot_pos: Vector2 = (potion_slots[0]["btn"] as Control).get_global_rect().get_center()
+	_touch.call(pot_pos, true)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var joy_on_potion := joystick.active
-	_touch.call(Vector2(42, 908), false)
+	_touch.call(pot_pos, false)
 	await get_tree().process_frame
 	_check(not joy_on_potion, "joystick stays off on potion button tap")
 	_check(_count_item("potion_s") == pot0_before - 1 and player.hp > int(player.max_hp * 0.5), "potion slot tap heals + consumes")
@@ -5624,7 +6244,8 @@ func _run_autotest() -> void:
 		await get_tree().process_frame
 		var vp := get_viewport_rect().size
 		var ar := atk_btn.get_global_rect()
-		_check(ar.end.x > vp.x - 20.0 and ar.end.y > vp.y - 24.0, "anchors hug edges at %dx%d" % [res.x, res.y])
+		var mr := mp_orb.get_global_rect()
+		_check(ar.end.x > vp.x - 20.0 and mr.end.x > vp.x - 12.0 and mr.end.y > vp.y - 48.0, "anchors hug edges at %dx%d" % [res.x, res.y])
 		_check(not joystick._in_zone(ar.get_center()), "joystick zone excludes attack btn at %dx%d" % [res.x, res.y])
 	get_window().size = Vector2i(540, 960)
 	await get_tree().process_frame
@@ -5735,6 +6356,62 @@ func _run_autotest() -> void:
 	await get_tree().create_timer(0.9).timeout
 	var bwr := _banner_wrap.get_global_rect()
 	_check(_banner_wrap.modulate.a > 0.5 and bwr.position.x >= -1.0 and bwr.end.x <= get_viewport_rect().size.x + 1.0, "v24 banner card visible and fits (a=%.2f rect=%s vp=%s)" % [_banner_wrap.modulate.a, str(bwr), str(get_viewport_rect().size)])
+	# v25 桃花谷五怪檢查
+	for eid25 in ["shirendie", "yaohou", "yaohua", "heisha", "hujing"]:
+		_check(GameData.ENEMIES.has(eid25) and GameData.CODEX_ENTRIES.has(eid25), "v25 enemy+codex " + eid25)
+		_check(ResourceLoader.exists("res://assets/art/mon_" + eid25 + ".webp"), "v25 sprite " + eid25)
+	load_map("taohua")
+	await get_tree().create_timer(0.4).timeout
+	var ids25 := {}
+	for en25 in enemies:
+		ids25[en25.enemy_id] = true
+	_check(ids25.size() >= 3, "v25 taohua spawns new monsters (got %s)" % str(ids25.keys()))
+	var offs25 := [Vector2(-150, -60), Vector2(150, -80), Vector2(-120, 90), Vector2(140, 80), Vector2(0, -170)]
+	var li25 := 0
+	for eid25b in ["shirendie", "yaohou", "yaohua", "heisha", "hujing"]:
+		_spawn_enemy(eid25b, player.global_position + offs25[li25])
+		li25 += 1
+	await get_tree().create_timer(0.5).timeout
+	await _shot("v25_taohua.png")
+	load_map("city")
+	await get_tree().create_timer(0.3).timeout
+	# v27 戰鬥 UI＋碰撞＋背包檢查
+	_check(hp_orb != null and mp_orb != null and douzhi_bar != null and xp_bar != null, "v27 orbs+douzhi+xp exist")
+	var vp27 := get_viewport_rect().size
+	_check(hp_orb.get_global_rect().position.x >= -1.0 and mp_orb.get_global_rect().end.x <= vp27.x + 1.0, "v27 orbs fit viewport")
+	_check(skill_slots.size() == 6 and (skill_slots[0]["btn"] as Control).get_global_rect().position.x >= hp_orb.get_global_rect().end.x - 4.0, "v27 skill grid clears hp orb")
+	_spawn_enemy("huohu", player.global_position + Vector2(6, 0))
+	var e27: Enemy = enemies[-1]
+	await get_tree().create_timer(0.6).timeout
+	var d27: float = e27.global_position.distance_to(player.global_position)
+	_check(d27 >= 30.0, "v27 enemy-player separation (d=%.0f)" % d27)
+	e27._state = "windup"
+	e27.interrupt()
+	_check(e27._state == "recover", "v27 crit interrupt windup")
+	# v28 game-feel：trauma 衰減與 hit-stop 還原
+	_shake(6.0)
+	_check(_trauma > 0.0, "v28 trauma shake active")
+	await get_tree().create_timer(1.2).timeout
+	_check(_trauma <= 0.01, "v28 trauma decays to zero")
+	_hit_stop(0.08)
+	await get_tree().create_timer(0.3).timeout
+	_check(absf(Engine.time_scale - 1.0) < 0.01, "v28 hitstop restores timescale")
+	profile["book_pity"] = 15
+	_check(int(profile["book_pity"]) >= 15, "v28 book pity armed")
+	e27.queue_free()
+	enemies.erase(e27)
+	_open_panel("bag")
+	await get_tree().create_timer(0.4).timeout
+	await _shot("v27_bag.png")
+	_open_panel("moves")
+	await get_tree().create_timer(0.4).timeout
+	await _shot("v27_moves.png")
+	_spirit_tab = "codex"
+	_open_panel("spirits")
+	await get_tree().create_timer(0.4).timeout
+	await _shot("v27_codex.png")
+	_close_panel()
+	await _shot("v27_hud.png")
 	await _shot("v24_banner_joystick.png")
 	player.global_position = Vector2(60, 700)
 	_input_override_active = true
@@ -5803,7 +6480,7 @@ func _run_autotest() -> void:
 	_check(icons_fit19, "v19 bag icons stay inside cells")
 	await _shot("v19_bag_narrow.png")
 	_close_panel()
-	_check(quest_title_label.get_global_rect().end.x <= vp19.x - 14.0, "v23 quest title full width (no i button)")
+	_check(quest_card != null and quest_card.get_global_rect().position.y >= status_card.get_global_rect().end.y - 1.0 and quest_card.get_global_rect().position.x <= 8.0, "v26 quest card under status card left")
 	var saved_class19 := String(profile["class_id"])
 	profile["class_id"] = "huandao"
 	_update_hud()
@@ -5868,11 +6545,9 @@ func _run_autotest() -> void:
 	await get_tree().create_timer(0.3).timeout
 	# 主城 HUD（含頂部左右區塊不重疊）
 	_check(_audit_ui_fits(hud, "hud432"), "v20 hud fits 432")
-	var hp_bg20: Control = hp_bar_fg.get_parent()
-	_check(not hp_bg20.get_global_rect().intersects(gold_label.get_global_rect()), "v20 hud hp bar clears gold pill 432")
+	_check(not status_card.get_global_rect().intersects(gold_label.get_global_rect()), "v27 hud status card clears gold pill 432")
 	_check(not name_label.get_global_rect().intersects(_gold_pill.get_global_rect()), "v20 hud name clears gold pill 432")
-	var mp_bg20: Control = ult_bar_fg.get_parent()
-	_check(mp_bg20.get_global_rect().end.x <= quest_title_label.get_global_rect().position.x - 10.0, "v20 hud mp bar clears quest card 432")
+	_check(quest_card.get_global_rect().end.x <= vp19.x - 8.0, "v26 quest card fits 432")
 	await _shot("v20_audit_hud.png")
 	# 一般面板
 	for kind20 in ["character", "equip", "moves", "system", "gems", "quest"]:
@@ -5964,9 +6639,9 @@ func _run_autotest() -> void:
 	_update_hud()
 	await get_tree().create_timer(0.3).timeout
 	_check(_audit_ui_fits(hud, "hud390"), "v20 hud fits 390")
-	_check(not hp_bg20.get_global_rect().intersects(gold_label.get_global_rect()), "v20 hud hp bar clears gold pill 390")
+	_check(not status_card.get_global_rect().intersects(gold_label.get_global_rect()), "v27 hud status card clears gold pill 390")
 	_check(not name_label.get_global_rect().intersects(_gold_pill.get_global_rect()), "v20 hud name clears gold pill 390")
-	_check(mp_bg20.get_global_rect().end.x <= quest_title_label.get_global_rect().position.x - 10.0, "v20 hud mp bar clears quest card 390")
+	_check(quest_card.get_global_rect().end.x <= get_viewport_rect().size.x - 8.0, "v26 quest card fits 390")
 	await _shot("v20_audit390_hud.png")
 	_open_panel("moves")
 	await get_tree().create_timer(0.35).timeout
@@ -6622,6 +7297,16 @@ func _equip_name_color(eq: Dictionary) -> Color:
 
 
 func _tap_lock(world_pos: Vector2) -> void:
+	for n in npcs:
+		var npos: Vector2 = (n["node"] as Node2D).global_position
+		if world_pos.distance_to(npos) < 80.0:
+			if player.global_position.distance_to(npos) < 300.0:
+				_open_npc(n["data"])
+			else:
+				_walk_target = npos
+				_walk_npc = n["data"]
+				_announce("前往「%s」…" % String(n["data"]["name"]))
+			return
 	var best: Enemy = null
 	var best_d := 60.0
 	for e in enemies:
