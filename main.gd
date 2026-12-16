@@ -26,8 +26,10 @@ class Orb:
 		# 底盤
 		draw_circle(c, r, Color(0.05, 0.04, 0.05, 0.92))
 		# 液面填充（圓形液面：底部向上 pct）
-		if pct > 0.001:
-			var dy := clampf(r - pct * 2.0 * r, -r, r)
+		if pct >= 0.999:
+			draw_circle(c, r, fill_color)
+		elif pct > 0.001:
+			var dy := clampf(r - pct * 2.0 * r, -r * 0.97, r * 0.97)
 			var y_level := c.y + dy
 			var chord := sqrt(maxf(0.0, r * r - dy * dy))
 			# 沿圓弧由右弦端經底部到左弦端取點，組成簡單多邊形
