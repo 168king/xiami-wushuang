@@ -86,6 +86,7 @@ var skill_index := 0
 var combo_count := 0
 var combo_timer := 0.0
 var max_combo := 0
+var _guard_t := 0.0
 var kills := 0
 var play_time := 0.0
 var shake_amount := 0.0
@@ -716,7 +717,8 @@ func load_map(map_id: String) -> void:
 		for entry in map.get("spawns", []):
 			spawn_state.append({"id": entry[0], "count": int(entry[1]), "respawn": float(entry[2]), "alive": 0, "timer": 0.0})
 	if String(map["kind"]) != "city":
-		player._iframes = maxf(player._iframes, 2.5)
+		player._iframes = maxf(player._iframes, 4.0)
+		_guard_t = 4.0
 		for e in enemies:
 			if is_instance_valid(e) and not e.dead:
 				var dd: Vector2 = e.global_position - entrance
@@ -941,6 +943,14 @@ func _process(delta: float) -> void:
 				var push := diff.normalized() * (sep_d - d) * 3.4 * delta
 				ei.global_position -= push
 				ej.global_position += push
+	# 出生保護：進圖後 4 秒安全半徑，怪物不得貼身（v33）
+	if _guard_t > 0.0 and player != null and not player.dead:
+		_guard_t -= delta
+		for e in enemies:
+			if is_instance_valid(e) and not e.dead:
+				var gd: Vector2 = e.global_position - player.global_position
+				if gd.length() < 340.0:
+					e.global_position = player.global_position + (gd.normalized() if gd.length() > 1.0 else Vector2.UP) * 340.0
 	# 鎖定圈跟隨
 	if lock_target != _prev_lock:
 		if _prev_lock != null and is_instance_valid(_prev_lock):
@@ -6269,7 +6279,7 @@ func _run_autotest() -> void:
 	_check(String(skill_slots[2]["name"].text) == "Lv.2", "v32 HUD slot3 lock text is Lv.2")
 	load_map("gudao")
 	await get_tree().create_timer(0.3).timeout
-	_check(player._iframes > 1.0, "v32 spawn protection iframes on field entry")
+	_check(player._iframes > 1.0 and _guard_t > 0.0, "v32 spawn protection iframes on field entry")
 	var near_ok := true
 	for e32 in enemies:
 		if is_instance_valid(e32) and not e32.dead and e32.global_position.distance_to(player.global_position) < 290.0:
