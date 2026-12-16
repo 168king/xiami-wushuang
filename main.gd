@@ -80,6 +80,7 @@ var current_map := "city"
 var auto_on := false
 var chain_bonus := 0.0
 var chain_timer := 0.0
+var chain_kind := "none"
 var prev_move: Dictionary = {}
 var skill_index := 0
 var combo_count := 0
@@ -137,6 +138,7 @@ var banner_label: Label
 var _banner_wrap: PanelContainer
 var announce_label: Label
 var combo_label: Label
+var chain_label: Label
 var fps_label: Label
 var auto_btn: Button
 var atk_btn: Button
@@ -288,7 +290,7 @@ func _ready() -> void:
 		var p := Projectile.new()
 		add_child(p)
 		projectiles.append(p)
-	for i in 20:
+	for i in 48: # 掉落池擴容：20 個在魔窟多怪掉落下會滿，妖王保證掉落會靜默消失
 		var pk := Pickup.new()
 		world.add_child(pk)
 		pickups.append(pk)
@@ -580,7 +582,8 @@ func save_game() -> void:
 		return
 	profile["settings"] = settings.duplicate()
 	profile["saved_at"] = int(Time.get_unix_time_from_system())
-	profile["map"] = current_map
+	# 魔窟是副本流程、重開無法還原塔內狀態：存檔地圖一律記主城，塔進度靠 max_floor 保留
+	profile["map"] = "city" if current_map == "tower" else current_map
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(profile))
@@ -981,6 +984,7 @@ func _process(delta: float) -> void:
 		chain_timer -= delta
 		if chain_timer <= 0.0:
 			chain_bonus = 0.0
+			chain_kind = "none"
 			prev_move = {}
 	if combo_timer > 0.0:
 		combo_timer -= delta
@@ -1081,8 +1085,16 @@ func _physics_process(_delta: float) -> void:
 		elif _tower_floor > 0:
 			_tower_time_left -= _delta
 			if _tower_time_left <= 0.0:
-				_announce("魔窟時間到，撤回主城（不扣金幣）")
-				_tower_exit(false)
+				# 壓線判定：同幀剛好全滅時算通關，不判逾時
+				var alive_left := 0
+				for e in enemies:
+					if is_instance_valid(e) and not e.dead:
+						alive_left += 1
+				if alive_left == 0:
+					_tower_floor_clear()
+				else:
+					_announce("魔窟時間到，撤回主城（不扣金幣）")
+					_tower_exit(false)
 	if auto_on and _summon_cd <= 0.0 and String(profile.get("summons", {}).get("active", "")) != "":
 		var near_e := _nearest_enemy()
 		if near_e != null and near_e.global_position.distance_to(player.global_position) < 360.0:
@@ -1253,6 +1265,17 @@ func _auto_input() -> Vector2:
 	return move
 
 
+func _chain_color(kind: String) -> Color:
+	match kind:
+		"cyan":
+			return Color(0.45, 1.0, 1.0)
+		"blue":
+			return Color(0.45, 0.75, 1.0)
+		"yellow":
+			return Color(1.0, 0.88, 0.40)
+	return Color(1.0, 0.85, 0.35)
+
+
 func _cast_move(move: Dictionary) -> bool:
 	var arrow := GameData.arrow_between(prev_move, move)
 	var new_bonus := minf(chain_bonus + float(arrow["bonus"]), 1.4)
@@ -1261,6 +1284,10 @@ func _cast_move(move: Dictionary) -> bool:
 		chain_bonus = new_bonus
 		chain_timer = 2.5
 		prev_move = move
+		if float(arrow["bonus"]) > 0.0:
+			chain_kind = String(arrow["kind"])
+			# 相生連招即時回饋：玩家頭上彈出目前累計加成（原本完全看不到）
+			fx.pop_text(player.global_position, "相生 +%d%%" % int(round(chain_bonus * 100.0)), _chain_color(chain_kind), 30)
 		return true
 	return false
 
@@ -1938,7 +1965,8 @@ func _on_enemy_died(e: Enemy) -> void:
 		var gid := "sg_" + ("shanjing" if e.enemy_id == "shanjingwang" else e.enemy_id)
 		if GameData.SUMMON_GHOSTS.has(gid):
 			profile["summons"]["shards"][gid] = int(profile["summons"]["shards"].get(gid, 0)) + 1
-			_announce("獲得降靈碎片「%s」" % String(GameData.SUMMON_GHOSTS[gid]["name"]))
+			var shard_need := int(GameData.SUMMON_SHARD_NEED[int(GameData.SUMMON_GHOSTS[gid]["rarity"])])
+			_announce("獲得降靈碎片「%s」（%d/%d，去「靈」降靈合成）" % [String(GameData.SUMMON_GHOSTS[gid]["name"]), int(profile["summons"]["shards"][gid]), shard_need])
 	# 奧義書
 	if e.is_boss and not bool(profile["ult_learned"]):
 		_drop_book(pos + Vector2(30, 0), "ult", String(GameData.ULTS[profile["class_id"]]["name"]))
@@ -2209,6 +2237,8 @@ func _use_potion_slot(item_id: String, from_bag := false) -> void:
 			_announce("已經在帝釋天城")
 			return
 		_consume_item(item_id)
+		if _tower_active:
+			_tower_clear_state() # 回城符離塔也要結束魔窟流程，避免計時/下一層波次跟進主城
 		_teleport_to("city")
 		_update_hud()
 		return
@@ -2829,6 +2859,14 @@ func _build_ui() -> void:
 	combo_label.visible = false
 	hud.add_child(combo_label)
 
+	# 五行相生連招指示（連擊數上方）：顯示目前累計加成，剩餘時間以透明度提示
+	chain_label = _label("", 20, Color(0.45, 1.0, 1.0), true)
+	_anc(chain_label, 0.5, 1, 0.5, 1, -120, -304, 120, -274)
+	chain_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	chain_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chain_label.visible = false
+	hud.add_child(chain_label)
+
 	fps_label = _label("", 13, Color(0.6, 1.0, 0.6))
 	fps_label.position = Vector2(10, 92)
 	fps_label.visible = false
@@ -2990,7 +3028,15 @@ func _build_ui() -> void:
 		auto_strip.size = Vector2(52, 3)
 		auto_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sb.add_child(auto_strip)
-		skill_slots.append({"btn": sb, "icon": icon, "cd_rect": cd_rect, "cd_label": cd_label, "name": name_l, "move_id": "", "auto_strip": auto_strip})
+		# 相生提示：下一招若能接上相生/輕重加成，右上角顯示「生」
+		var hint_label := _label("生", 13, Color(0.45, 1.0, 1.0), true)
+		hint_label.position = Vector2(43, 0)
+		hint_label.size = Vector2(14, 16)
+		hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hint_label.visible = false
+		sb.add_child(hint_label)
+		skill_slots.append({"btn": sb, "icon": icon, "cd_rect": cd_rect, "cd_label": cd_label, "name": name_l, "move_id": "", "auto_strip": auto_strip, "hint_label": hint_label})
 
 	# 攻擊鈕（魔球上方，金框圓鈕）
 	atk_btn = _round_button("攻擊", 22, 84)
@@ -3291,7 +3337,10 @@ func _continue_game() -> void:
 	hud.visible = true
 	_set_auto(false)
 	var saved_at := int(profile.get("saved_at", 0))
-	load_map(String(profile.get("map", "city")))
+	var resume_map := String(profile.get("map", "city"))
+	if resume_map == "tower":
+		resume_map = "city" # 舊存檔可能停在魔窟：塔內流程無法還原，回主城避免卡在空競技場
+	load_map(resume_map)
 	var now := int(Time.get_unix_time_from_system())
 	var rewards := GameData.offline_rewards(maxi(0, now - saved_at))
 	if int(rewards["xp"]) > 0 or int(rewards["gold"]) > 0:
@@ -3349,6 +3398,7 @@ func _refresh_skill_slots() -> void:
 		var btn: Button = slot["btn"]
 		if i == 5:
 			slot["move_id"] = "__ult__"
+			slot["hint_label"].visible = false
 			slot["icon"].texture = null
 			slot["name"].text = "奧義"
 			btn.add_theme_stylebox_override("normal", _sb(Color(0.30, 0.22, 0.08, 0.92), Color(1.0, 0.85, 0.40), 8, 2))
@@ -3356,6 +3406,7 @@ func _refresh_skill_slots() -> void:
 			continue
 		if i >= combo.size() or i >= unlocked:
 			slot["move_id"] = ""
+			slot["hint_label"].visible = false
 			if i >= unlocked:
 				slot["icon"].texture = Sprites.lock_icon()
 				slot["name"].text = "Lv.%d" % (i + 1)
@@ -3424,6 +3475,24 @@ func _update_hud_dynamic(delta: float) -> void:
 			var total := float(move.get("cd", 1.0))
 			slot["cd_rect"].size.y = 54.0 * clampf(left / total, 0.0, 1.0)
 			slot["cd_label"].text = str(int(ceil(left))) if left > 0.05 else ""
+			# 相生提示：連招窗內、冷卻就緒且能接上加成的招式亮「生」並脈動
+			var arrow := GameData.arrow_between(prev_move, move)
+			var hint := chain_timer > 0.0 and left <= 0.05 and float(arrow["bonus"]) > 0.0
+			slot["hint_label"].visible = hint
+			if hint:
+				slot["hint_label"].add_theme_color_override("font_color", _chain_color(String(arrow["kind"])))
+				var hpulse := 1.15 + 0.25 * sin(Time.get_ticks_msec() * 0.01)
+				slot["btn"].modulate = Color(hpulse, hpulse, hpulse)
+			else:
+				slot["btn"].modulate = Color.WHITE
+	if chain_label:
+		var chain_on := chain_timer > 0.0 and chain_bonus > 0.0
+		chain_label.visible = chain_on
+		if chain_on:
+			chain_label.text = "五行相生 +%d%%" % int(round(chain_bonus * 100.0))
+			var cc := _chain_color(chain_kind)
+			cc.a = clampf(chain_timer / 0.6, 0.35, 1.0)
+			chain_label.add_theme_color_override("font_color", cc)
 	if ghost_btn:
 		if _ghost_mode_t > 0.0:
 			ghost_btn.text = "鬼化\n%.0fs" % ceilf(_ghost_mode_t)
@@ -3450,14 +3519,25 @@ func _update_hud_dynamic(delta: float) -> void:
 			else:
 				_tower_label.text = "第 %d 層・剩餘 %.1fs" % [_tower_floor, maxf(0.0, _tower_time_left)]
 	if menu_dots.has("character"):
-		(menu_dots["character"] as Control).visible = int(profile.get("stat_points", 0)) > 0
+		(menu_dots["character"] as Control).visible = int(profile.get("attr_points", 0)) > 0
 	if menu_dots.has("spirits"):
 		var can_star := false
 		for eid in GameData.CODEX_ENTRIES:
 			var st := int(profile.get("codex", {}).get("stars", {}).get(eid, 0))
 			if st < 5 and int(profile.get("codex", {}).get("cards", {}).get(eid, 0)) >= int(GameData.CODEX_ENTRIES[eid]["need"][st]):
 				can_star = true
-		(menu_dots["spirits"] as Control).visible = can_star or float(profile.get("ghost_gauge", 0.0)) >= 100.0
+		# 降靈可行動狀態也亮紅點：寶石夠抽、碎片夠合成、已擁有但未出戰
+		var summon_action := int(profile.get("gems", 0)) >= 30
+		var summons_d: Dictionary = profile.get("summons", {})
+		if not summon_action:
+			for gid in GameData.SUMMON_GHOSTS:
+				var need_shards := int(GameData.SUMMON_SHARD_NEED[int(GameData.SUMMON_GHOSTS[gid]["rarity"])])
+				if int(summons_d.get("owned", {}).get(gid, 0)) <= 0 and int(summons_d.get("shards", {}).get(gid, 0)) >= need_shards:
+					summon_action = true
+					break
+		if not summon_action and String(summons_d.get("active", "")) == "" and not summons_d.get("owned", {}).is_empty():
+			summon_action = true
+		(menu_dots["spirits"] as Control).visible = can_star or summon_action or float(profile.get("ghost_gauge", 0.0)) >= 100.0
 	if settings["show_fps"]:
 		fps_label.text = "FPS %d" % Engine.get_frames_per_second()
 
@@ -3898,6 +3978,8 @@ func _panel_bag() -> void:
 					var use_btn := _button("使用（回城）", 16)
 					use_btn.pressed.connect(func() -> void:
 						if _consume_item("scroll_home"):
+							if _tower_active:
+								_tower_clear_state()
 							_close_panel()
 							load_map("city"))
 					row.add_child(use_btn)
@@ -4378,6 +4460,9 @@ func _import_save_code(code: String) -> bool:
 		profile["gems"] = 0
 	if not profile.has("quest"):
 		profile["quest"] = {"map": "gudao", "kills": 0, "target": 10}
+	if not profile.has("bag_cap"):
+		profile["bag_cap"] = 30
+	_migrate_profile() # 舊版存檔碼也要補齊 codex/pets/summons/tower 等欄位（比照 load_game）
 	if profile.has("settings") and typeof(profile["settings"]) == TYPE_DICTIONARY:
 		for k in profile["settings"]:
 			settings[k] = profile["settings"][k]
@@ -4388,7 +4473,10 @@ func _import_save_code(code: String) -> bool:
 	player.speed = float(stats["speed"])
 	player.dead = false
 	player.visible = true
-	load_map(String(profile.get("map", "city")))
+	var import_map := String(profile.get("map", "city"))
+	if import_map == "tower":
+		import_map = "city"
+	load_map(import_map)
 	save_game()
 	_update_hud()
 	return true
@@ -4646,7 +4734,7 @@ func _panel_pets() -> void:
 			if _pet_feed(pid_c, true):
 				_refresh_panel())
 		row.add_child(feedm)
-		var bt := _button("已3階" if tier >= 3 else "突破 %d寶石" % (15 if tier == 1 else 30), 14)
+		var bt := _button("已3階" if tier >= 3 else "突破（需 Lv.%d・%d寶石）" % [(3 if tier == 1 else 7), (15 if tier == 1 else 30)], 14)
 		bt.custom_minimum_size = Vector2(0, 38)
 		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bt.disabled = tier >= 3 or plv < (3 if tier == 1 else 7) or int(profile.get("gems", 0)) < (15 if tier == 1 else 30)
@@ -4978,13 +5066,14 @@ func _npc_guide() -> void:
 	panel_content.add_child(_plabel("小師妹：師兄師姐，歡迎來到帝釋天城！", 17, Color(1.0, 0.9, 0.6)))
 	panel_content.add_child(_plabel("操作：左下搖桿移動、右下攻擊與技能格（1-6）、技能格上方 AUTO 自動戰鬥。電腦鍵盤：WASD 移動、J 普攻、1-5 招式、6/L 奧義、Q 智慧回血、R 回城、G 鬼化、Z AUTO、Tab 切換鎖定、E 對話、Esc 關面板。", 14, Color(0.85, 0.9, 1.0)))
 	panel_content.add_child(_plabel("・城南馬伕老陳可以傳送你去谷道、世外桃源、蛇魔谷、王陵魔窟打怪。", 15))
-	panel_content.add_child(_plabel("・打怪會掉招式書，撿起來就學會；到「招」選單把招式裝進連招格，相生連招有加成。", 15))
+	panel_content.add_child(_plabel("・打怪會掉招式書，撿起來就學會；到「招」選單把招式裝進連招格，相生連招有加成。戰鬥中技能格亮「生」字就是下一招能接相生加成，畫面下方會顯示目前累計 +%（2.5 秒內接招才延續）。", 15))
 	panel_content.add_child(_plabel("・鐵匠刀劍笑在城西，能鍛造裝備、鑲嵌血珀，也能拆卸血珀。", 15))
 	panel_content.add_child(_plabel("・藥師小青在城東，賣回血丹與回城符，也收購材料。", 15))
 	panel_content.add_child(_plabel("・升級記得到「角」選單配屬性點，狠穩智快準各有用途。", 15))
 	panel_content.add_child(_plabel("・谷道的豬妖最愛掉招式書；王陵魔窟的螳螂妖王會掉奧義書。", 15))
 	panel_content.add_child(_plabel("・打怪吸魂養「六魂」（在「角」選單），鬼氣滿了點 HUD「鬼」鬼化爆發。", 15))
 	panel_content.add_child(_plabel("・妖怪殘血點牠可封印成妖怪牌；「靈」選單可升圖鑑、養靈物幫撿寶與自動賣雜物。", 15))
+	panel_content.add_child(_plabel("・打菁英、爬無限魔窟（Lv.3 解鎖，在「靈」選單）能賺寶石；寶石可在「靈」降靈頁召喚鬼神協戰，碎片集滿也能合成。", 15))
 
 
 func _npc_coachman() -> void:
@@ -5908,6 +5997,40 @@ func _run_autotest() -> void:
 								tot += float(GameData.arrow_between(moves2[order[k - 1]], moves2[order[k]])["bonus"])
 							best_chain = maxf(best_chain, tot)
 		_check(best_chain >= 0.85, "%s best chain bonus >= 85%% (got %.0f%%)" % [cid2, best_chain * 100.0])
+	# ---- v31 相生連招回饋：HUD 加成顯示 + 技能格「生」提示 ----
+	var jz_moves: Array = GameData.MOVES["jianzong"]
+	var pair_a: Dictionary = {}
+	var pair_b: Dictionary = {}
+	for ma in jz_moves:
+		for mb in jz_moves:
+			if String(ma["id"]) != String(mb["id"]) and float(GameData.arrow_between(ma, mb)["bonus"]) > 0.0:
+				pair_a = ma
+				pair_b = mb
+				break
+		if not pair_b.is_empty():
+			break
+	_check(not pair_b.is_empty(), "v31 found a generating move pair for chain UI test")
+	profile["class_id"] = "jianzong"
+	profile["combo_sets"][0] = [String(pair_b["id"])]
+	profile["combo_set_idx"] = 0
+	profile["level"] = maxi(int(profile["level"]), 5)
+	prev_move = pair_a
+	chain_bonus = 0.20
+	chain_timer = 2.0
+	chain_kind = String(GameData.arrow_between(pair_a, pair_b)["kind"])
+	_refresh_skill_slots()
+	_update_hud_dynamic(0.016)
+	_check(chain_label.visible and chain_label.text.contains("20%"), "v31 chain label shows +20% during chain window")
+	_check(bool(skill_slots[0]["hint_label"].visible), "v31 generating next move slot shows hint")
+	var chain_rect := chain_label.get_global_rect()
+	_check(chain_rect.position.x >= 0.0 and chain_rect.end.x <= 540.0, "v31 chain label fits 540 width")
+	await _shot("v31_chain.png")
+	chain_bonus = 0.0
+	chain_timer = 0.0
+	chain_kind = "none"
+	prev_move = {}
+	_update_hud_dynamic(0.016)
+	_check(not chain_label.visible and not bool(skill_slots[0]["hint_label"].visible), "v31 chain UI hides after window ends")
 	profile["gems"] = 15
 	profile["bag_cap"] = 30
 	_check(_expand_bag() and int(profile["bag_cap"]) == 35 and int(profile["gems"]) == 0, "bag expand 15 gems -> 35 slots")
@@ -6129,6 +6252,41 @@ func _run_autotest() -> void:
 	_check(is_instance_valid(_summon_ghost_node), "summon ghost node spawned")
 	await _shot("v18_ghost_cast.png")
 	_check(se18.hp < se_hp0, "summon twinblade damages target (2 hits crit)")
+	# ---- v31 稽核修復回歸（T1/T2/T3/S1/G1/G3）----
+	profile["summons"] = {"owned": {}, "shards": {}, "active": "", "assist": ["", ""], "pity": 0}
+	_summon_grant("sg_huohu")
+	_check(String(profile["summons"]["active"]) == "sg_huohu", "v31 first summon auto-deploys as active")
+	profile["summons"]["owned"]["sg_mujing"] = 1
+	_summon_set_assist(0, "sg_huohu")
+	_check(String(profile["summons"]["assist"][0]) == "", "v31 active summon cannot also occupy assist")
+	_summon_set_assist(0, "sg_mujing")
+	_summon_set_assist(1, "sg_mujing")
+	_check(String(profile["summons"]["assist"][0]) == "" and String(profile["summons"]["assist"][1]) == "sg_mujing", "v31 same summon cannot occupy two assist slots")
+	profile["attr_points"] = 3
+	_update_hud_dynamic(0.016)
+	_check(bool((menu_dots["character"] as Control).visible), "v31 character red dot lights with attr_points")
+	profile["attr_points"] = 0
+	# T1：存檔在魔窟時 map 記主城
+	var map_before_t1 := current_map
+	current_map = "tower"
+	save_game()
+	_check(String(profile["map"]) == "city", "v31 save during tower records city map")
+	current_map = map_before_t1
+	# T2：魔窟中用回城符清塔狀態；不在塔地圖時開層被擋
+	load_map("tower")
+	await get_tree().create_timer(0.3).timeout
+	_tower_active = true
+	_tower_start_floor(10)
+	_check(_tower_time_left == 75.0, "v31 boss floor time limit is 75s")
+	_add_inventory({"kind": "item", "id": "scroll_home", "count": 1})
+	_use_potion_slot("scroll_home")
+	await get_tree().create_timer(0.3).timeout
+	_check(not _tower_active and current_map == "city", "v31 home scroll in tower clears tower state")
+	_tower_active = true
+	_tower_start_floor(3)
+	_check(not _tower_active, "v31 tower floor cannot start outside tower map")
+	load_map("gudao")
+	await get_tree().create_timer(0.3).timeout
 	await get_tree().create_timer(2.0).timeout
 	_check(not is_instance_valid(_summon_ghost_node), "summon ghost dissolves after ~1.2s")
 	await _shot("v18_summon_field.png")
@@ -6767,7 +6925,8 @@ func _pet_buff_text(pet_id: String) -> String:
 	var mag := int(round(lerpf(float(pdef["magnet"][0]), float(pdef["magnet"][1]), frac)))
 	var bv := int(round(lerpf(float(pdef["buff_range"][0]), float(pdef["buff_range"][1]), frac)))
 	var bname: String = String({"gold_pct": "金幣", "dmg_red_pct": "受擊減傷", "soul_pct": "吸魂量", "all_stat_pct": "全屬性"}.get(String(pdef["buff"]), ""))
-	return "拾取 +%dpx・%s +%d%%・%s" % [mag, bname, bv, String(pdef["skill_name"])]
+	var sdesc: String = String({"heal": "血量低於 90% 時回復 10% 生命", "shield": "獲得 14% 生命護盾（5 秒）", "bolt": "水珠打擊最近敵人並緩速", "shock": "震擊周圍敵人並掉落金幣"}.get(String(pdef["skill"]), ""))
+	return "拾取 +%dpx・%s +%d%%・%s（%s，冷卻 %d 秒）" % [mag, bname, bv, String(pdef["skill_name"]), sdesc, int(float(pdef["skill_cd"]))]
 
 
 func _refresh_pet() -> void:
@@ -6866,6 +7025,8 @@ func _summon_grant(gid: String) -> String:
 		summons["shards"][gid] = int(summons["shards"].get(gid, 0)) + int(GameData.SUMMON_DUP_SHARDS[rarity])
 		return "shard"
 	summons["owned"][gid] = 1
+	if String(summons.get("active", "")) == "":
+		summons["active"] = gid # 第一隻降靈自動出戰，否則 HUD 降靈鈕隱藏、玩家無從發現（比照靈物）
 	return "new"
 
 
@@ -6925,6 +7086,8 @@ func _summon_synthesize(gid: String) -> bool:
 		return false
 	summons["shards"][gid] = int(summons["shards"][gid]) - need
 	summons["owned"][gid] = 1
+	if String(summons.get("active", "")) == "":
+		summons["active"] = gid
 	compute_stats()
 	save_game()
 	return true
@@ -6947,15 +7110,26 @@ func _summon_star_up(gid: String) -> bool:
 
 func _summon_set_active(gid: String) -> void:
 	profile["summons"]["active"] = gid
+	# 同一降靈不可同時佔出戰與助陣格（避免常駐屬性三重疊加）
+	var assist: Array = profile["summons"]["assist"]
+	for i in assist.size():
+		if String(assist[i]) == gid:
+			assist[i] = ""
+	profile["summons"]["assist"] = assist
 	_summon_cd = 0.0
 	compute_stats()
 	save_game()
 
 
 func _summon_set_assist(slot: int, gid: String) -> void:
+	if gid != "" and gid == String(profile["summons"].get("active", "")):
+		return # 已出戰的降靈不能再放助陣
 	var assist: Array = profile["summons"]["assist"]
 	while assist.size() < 2:
 		assist.append("")
+	for i in assist.size():
+		if i != slot and String(assist[i]) == gid:
+			assist[i] = ""
 	assist[slot] = gid
 	profile["summons"]["assist"] = assist
 	compute_stats()
@@ -6969,7 +7143,9 @@ func _cast_summon_skill() -> bool:
 	if gid == "" or not GameData.SUMMON_GHOSTS.has(gid):
 		return false
 	var g: Dictionary = GameData.SUMMON_GHOSTS[gid]
-	var star := int(profile["summons"]["owned"].get(gid, 1))
+	var star := int(profile["summons"]["owned"].get(gid, 0))
+	if star <= 0:
+		return false # 未擁有的降靈不可放協戰技（防異常存檔）
 	var mult := 1.0 + 0.25 * float(star - 1)
 	_summon_cd = float(g["skill_cd"])
 	if is_instance_valid(_summon_ghost_node):
@@ -7056,6 +7232,7 @@ func _tower_enter() -> void:
 		_announce("無限魔窟需 Lv.3 解鎖")
 		return
 	_close_panel()
+	player.hp = player.max_hp # 進副本回滿血，避免殘血進場秒死誤判難度
 	_tower_active = true
 	_tower_floor = int(profile["tower"].get("max_floor", 0)) + 1
 	_tower_next_t = -1.0
@@ -7073,7 +7250,8 @@ func _tower_spawn(enemy_id: String, pos: Vector2, floor_no: int) -> void:
 	e.reset_physics_interpolation()
 	world.add_child(e)
 	var f := float(floor_no)
-	var hp_mult := 1.0 + 0.28 * (f - 1.0) + 0.012 * (f - 1.0) * (f - 1.0)
+	# 血量倍率設上限 8：二次成長在 20 層後遠超玩家線性輸出，封頂後高層改以攻擊壓力為牆
+	var hp_mult := minf(1.0 + 0.28 * (f - 1.0) + 0.012 * (f - 1.0) * (f - 1.0), 8.0)
 	var atk_mult := 1.0 + 0.14 * (f - 1.0)
 	e.setup(enemy_id, 3 + floor_no, hp_mult, atk_mult)
 	e.died.connect(_on_enemy_died)
@@ -7087,13 +7265,20 @@ func _tower_spawn(enemy_id: String, pos: Vector2, floor_no: int) -> void:
 
 
 func _tower_start_floor(floor_no: int) -> void:
+	if current_map != "tower":
+		_tower_clear_state() # 雙保險：不在魔窟地圖時絕不生成魔窟波次
+		return
 	_tower_floor = floor_no
-	_tower_time_left = 45.0
+	# 妖王/菁英層給足輸出時間（45 秒對妖王層是數學牆，見 v31 稽核 T3）
+	_tower_time_left = 75.0 if floor_no % 10 == 0 else (60.0 if floor_no % 5 == 0 else 45.0)
 	_tower_next_t = -1.0
 	for e in enemies:
 		if is_instance_valid(e):
 			e.queue_free()
 	enemies.clear()
+	for p in projectiles:
+		if is_instance_valid(p) and not p.from_player:
+			p.deactivate()
 	boss_ref = null
 	_show_boss_bar(false)
 	lock_target = null
@@ -7150,14 +7335,18 @@ func _tower_floor_clear() -> void:
 		_announce("第 %d 層通關" % f)
 	save_game()
 	_update_hud()
-	_tower_next_t = 1.5
+	_tower_next_t = 3.0 # 給 3 秒撿上一層掉落再開下一層
 
 
-func _tower_exit(_cleared: bool) -> void:
+func _tower_clear_state() -> void:
 	_tower_active = false
 	_tower_next_t = -1.0
 	_show_boss_bar(false)
 	boss_ref = null
+
+
+func _tower_exit(_cleared: bool) -> void:
+	_tower_clear_state()
 	_teleport_to("city")
 
 
@@ -7174,11 +7363,11 @@ func _tower_sweep() -> bool:
 	profile["gems"] = int(profile.get("gems", 0)) + gem_gain
 	var shard_count := 2 + maxf / 5
 	var ghost_ids: Array = GameData.SUMMON_GHOSTS.keys()
-	for i in shard_count:
-		var gid := String(ghost_ids[rng.randi_range(0, ghost_ids.size() - 1)])
-		profile["summons"]["shards"][gid] = int(profile["summons"]["shards"].get(gid, 0)) + 1
+	# 碎片集中給同一隻降靈（原本隨機分散 8 隻、合成進度被稀釋到不可用）
+	var shard_gid := String(ghost_ids[rng.randi_range(0, ghost_ids.size() - 1)])
+	profile["summons"]["shards"][shard_gid] = int(profile["summons"]["shards"].get(shard_gid, 0)) + shard_count
 	_add_inventory({"kind": "item", "id": "spirit_feed", "count": 3})
-	_announce("魔窟掃蕩：金幣 +%d、寶石 +%d、降靈碎片 x%d、靈物乾糧 x3" % [gold_gain, gem_gain, shard_count])
+	_announce("魔窟掃蕩：金幣 +%d、寶石 +%d、%s碎片 x%d、靈物乾糧 x3" % [gold_gain, gem_gain, String(GameData.SUMMON_GHOSTS[shard_gid]["name"]), shard_count])
 	save_game()
 	_update_hud()
 	return true
