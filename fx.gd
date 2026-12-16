@@ -171,7 +171,7 @@ func damage_number(pos: Vector2, dmg: int, crit: bool, counter: bool) -> void:
 	else:
 		l.add_theme_color_override("font_outline_color", Color(0.1, 0.08, 0.02))
 		l.add_theme_constant_override("outline_size", 6)
-	l.position = pos + Vector2(randf_range(-22.0, 22.0), -90.0 - float(_num_stack % 5) * 30.0)
+	l.position = pos + Vector2(randf_range(-34.0, 34.0), -90.0 - float(_num_stack % 6) * 34.0)
 	l.rotation = -0.05
 	l.scale = Vector2(1.6, 1.6) if crit else Vector2(1.3, 1.3)
 	l.modulate = Color(1, 1, 1, 1)

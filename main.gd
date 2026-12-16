@@ -613,6 +613,7 @@ func load_game() -> bool:
 	if profile.has("settings") and typeof(profile["settings"]) == TYPE_DICTIONARY:
 		for k in profile["settings"]:
 			settings[k] = profile["settings"][k]
+	max_combo = int(profile.get("max_combo", 0))
 	compute_stats()
 	player.setup(String(profile["class_id"]))
 	player.max_hp = int(stats["max_hp"])
@@ -714,6 +715,14 @@ func load_map(map_id: String) -> void:
 		_build_field(map_id, size)
 		for entry in map.get("spawns", []):
 			spawn_state.append({"id": entry[0], "count": int(entry[1]), "respawn": float(entry[2]), "alive": 0, "timer": 0.0})
+	if String(map["kind"]) != "city":
+		player._iframes = maxf(player._iframes, 2.5)
+		for e in enemies:
+			if is_instance_valid(e) and not e.dead:
+				var dd: Vector2 = e.global_position - entrance
+				if dd.length() < 300.0:
+					e.global_position = entrance + (dd.normalized() if dd.length() > 1.0 else Vector2.UP) * 320.0
+					e.reset_physics_interpolation()
 	_show_banner(String(map["name"]))
 	_log("抵達「%s」" % String(map["name"]))
 	save_game()
@@ -918,7 +927,7 @@ func _process(delta: float) -> void:
 		if player != null and not player.dead and ei._state != "recover":
 			var pdiff: Vector2 = ei.global_position - player.global_position
 			var pd := pdiff.length()
-			var min_d := 40.0 * float(ei.data.get("scale", 1.0))
+			var min_d := 46.0 * float(ei.data.get("scale", 1.0))
 			if pd > 0.01 and pd < min_d:
 				ei.global_position += pdiff.normalized() * (min_d - pd) * 3.0 * delta
 		for j in range(i + 1, enemies.size()):
@@ -927,9 +936,9 @@ func _process(delta: float) -> void:
 				continue
 			var diff: Vector2 = ej.global_position - ei.global_position
 			var d := diff.length()
-			var sep_d := 38.0 * maxf(float(ei.data.get("scale", 1.0)), float(ej.data.get("scale", 1.0)))
+			var sep_d := 56.0 * maxf(float(ei.data.get("scale", 1.0)), float(ej.data.get("scale", 1.0)))
 			if d > 0.01 and d < sep_d:
-				var push := diff.normalized() * (sep_d - d) * 2.6 * delta
+				var push := diff.normalized() * (sep_d - d) * 3.4 * delta
 				ei.global_position -= push
 				ej.global_position += push
 	# 鎖定圈跟隨
@@ -1221,7 +1230,7 @@ func _nav_input() -> Vector2:
 	if current_map == "city":
 		var coach := Vector2(370, 1170)
 		var dc: Vector2 = coach - player.global_position
-		if dc.length() < 55.0:
+		if dc.length() < 95.0:
 			_teleport_to(_nav_target_map)
 			return Vector2.ZERO
 		return dc.normalized()
@@ -1674,6 +1683,7 @@ func _deal_damage(e: Enemy, power: float, element: int, _weight: int, race: int,
 	combo_count += 1
 	combo_timer = 2.0
 	max_combo = maxi(max_combo, combo_count)
+	profile["max_combo"] = max_combo
 	combo_label.text = "%d 連擊" % combo_count
 	combo_label.visible = combo_count >= 3
 	if combo_count >= 3:
@@ -2583,7 +2593,7 @@ func _layout_hud_top() -> void:
 		_anc(target_card, 0, 0, 0, 0, 4, 210, 74.0 + _hud_bar_w + 12.0, 252)
 	if _banner_wrap:
 		var bw := minf(210.0, vp.x * 0.5 - 10.0)
-		_anc(_banner_wrap, 0.5, 0, 0.5, 0, -bw, 196, bw, 262)
+		_anc(_banner_wrap, 0.5, 0, 0.5, 0, -bw, 268, bw, 334)
 
 
 func _build_ui() -> void:
@@ -2836,7 +2846,7 @@ func _build_ui() -> void:
 
 	# v24：地名橫幅加深色底卡，文字不再被花地板/建築吃掉
 	_banner_wrap = PanelContainer.new()
-	_anc(_banner_wrap, 0.5, 0, 0.5, 0, -210, 196, 210, 262)
+	_anc(_banner_wrap, 0.5, 0, 0.5, 0, -210, 268, 210, 334)
 	_banner_wrap.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.06, 0.10, 0.72), Color(0.84, 0.68, 0.35, 0.85), 12, 2))
 	_banner_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner_wrap.modulate.a = 0.0
@@ -3409,7 +3419,7 @@ func _refresh_skill_slots() -> void:
 			slot["hint_label"].visible = false
 			if i >= unlocked:
 				slot["icon"].texture = Sprites.lock_icon()
-				slot["name"].text = "Lv.%d" % (i + 1)
+				slot["name"].text = "Lv.%d" % i
 			else:
 				slot["icon"].texture = null
 				slot["name"].text = "空"
@@ -5064,7 +5074,7 @@ func _panel_npc() -> void:
 
 func _npc_guide() -> void:
 	panel_content.add_child(_plabel("小師妹：師兄師姐，歡迎來到帝釋天城！", 17, Color(1.0, 0.9, 0.6)))
-	panel_content.add_child(_plabel("操作：左下搖桿移動、右下攻擊與技能格（1-6）、技能格上方 AUTO 自動戰鬥。電腦鍵盤：WASD 移動、J 普攻、1-5 招式、6/L 奧義、Q 智慧回血、R 回城、G 鬼化、Z AUTO、Tab 切換鎖定、E 對話、Esc 關面板。", 14, Color(0.85, 0.9, 1.0)))
+	panel_content.add_child(_plabel("操作：左下搖桿移動、右下攻擊與技能格（1-6）、技能格上方 AUTO 自動戰鬥。電腦鍵盤：WASD 移動、J 普攻、1-5 招式、6/L 奧義、Q 智慧回血、R 大回血丹、G 鬼化、Z AUTO、Tab 切換鎖定、E 對話、Esc 關面板。", 14, Color(0.85, 0.9, 1.0)))
 	panel_content.add_child(_plabel("・城南馬伕老陳可以傳送你去谷道、世外桃源、蛇魔谷、王陵魔窟打怪。", 15))
 	panel_content.add_child(_plabel("・打怪會掉招式書，撿起來就學會；到「招」選單把招式裝進連招格，相生連招有加成。戰鬥中技能格亮「生」字就是下一招能接相生加成，畫面下方會顯示目前累計 +%（2.5 秒內接招才延續）。", 15))
 	panel_content.add_child(_plabel("・鐵匠刀劍笑在城西，能鍛造裝備、鑲嵌血珀，也能拆卸血珀。", 15))
@@ -5773,6 +5783,7 @@ func _run_autotest() -> void:
 	compute_stats()
 	_check(int(stats["atk"]) > atk0, "forge+socket raise atk (%d->%d)" % [atk0, int(stats["atk"])])
 	player.hp = 1
+	player._iframes = 0.0
 	_damage_player(99999, Vector2.RIGHT)
 	await get_tree().create_timer(0.3).timeout
 	_check(player.dead, "player death triggers")
@@ -6252,6 +6263,22 @@ func _run_autotest() -> void:
 	_check(is_instance_valid(_summon_ghost_node), "summon ghost node spawned")
 	await _shot("v18_ghost_cast.png")
 	_check(se18.hp < se_hp0, "summon twinblade damages target (2 hits crit)")
+	# ---- v32 試玩修復回歸 ----
+	profile["level"] = 1
+	_refresh_skill_slots()
+	_check(String(skill_slots[2]["name"].text) == "Lv.2", "v32 HUD slot3 lock text is Lv.2")
+	load_map("gudao")
+	await get_tree().create_timer(0.3).timeout
+	_check(player._iframes > 1.0, "v32 spawn protection iframes on field entry")
+	var near_ok := true
+	for e32 in enemies:
+		if is_instance_valid(e32) and not e32.dead and e32.global_position.distance_to(player.global_position) < 290.0:
+			near_ok = false
+	_check(near_ok, "v32 no enemy within 290px of spawn")
+	profile["max_combo"] = 77
+	save_game()
+	var mc_saved := int(profile.get("max_combo", 0))
+	_check(mc_saved == 77, "v32 max_combo persisted in profile")
 	# ---- v31 稽核修復回歸（T1/T2/T3/S1/G1/G3）----
 	profile["summons"] = {"owned": {}, "shards": {}, "active": "", "assist": ["", ""], "pity": 0}
 	_summon_grant("sg_huohu")
